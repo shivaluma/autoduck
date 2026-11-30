@@ -40,8 +40,8 @@ use super::news::{
 };
 use super::payload::{GroupsError, chaos_groups_for_resolution};
 use super::resolve::{
-    PredictionOutcome, PreviousKing, ResolveError, Season3Resolution, apply_scar_economy,
-    assert_ranking, resolve_predictions, resolve_season3_race,
+    PredictionOutcome, PreviousKing, ResolveError, Season3Resolution, ShieldRule,
+    apply_scar_economy, assert_ranking, resolve_predictions, resolve_season3_race_with_rule,
 };
 
 /// `GOLDEN_TRACK_QP_REWARD` (`lib/racing/golden-reward.ts`).
@@ -118,6 +118,9 @@ pub struct ResolutionInput<'a> {
     pub events: &'a [MetaEvent<'a>],
     pub duration_ms: f64,
     pub tick_rate: f64,
+    /// [`ShieldRule::PassDown`] in production; the TS oracle fixtures ran
+    /// [`ShieldRule::Independent`].
+    pub shield_rule: ShieldRule,
 }
 
 /// The `CHAOS_RESOLVED` server meta event (excluded from `eventsSha256`, D7).
@@ -129,16 +132,27 @@ pub struct ChaosResolvedEvent {
     pub chaos_type: ChaosType,
     /// Every Chaos loser, Shield-protected ones included, by rank.
     pub loser_player_ids: Vec<String>,
+    /// Luật rừng: `(shield owner, duck that took the Scar)` user ids. Empty under
+    /// [`ShieldRule::Independent`].
+    pub shield_pass_downs: Vec<(String, String)>,
 }
 
 impl ChaosResolvedEvent {
     /// `metadataJson` as `persistRaceEvents` stores it.
     #[must_use]
     pub fn metadata_json(&self) -> String {
-        stringify(&json!({
+        let mut metadata = json!({
             "chaosType": self.chaos_type.as_str(),
             "loserPlayerIds": self.loser_player_ids,
-        }))
+        });
+        if !self.shield_pass_downs.is_empty() {
+            metadata["shieldPassDowns"] = self
+                .shield_pass_downs
+                .iter()
+                .map(|(from, to)| json!({ "fromPlayerId": from, "toPlayerId": to }))
+                .collect();
+        }
+        stringify(&metadata)
     }
 }
 
@@ -403,7 +417,8 @@ pub fn plan_resolution(input: &ResolutionInput<'_>) -> Result<ResolutionPlan, Re
         groups,
     };
     let resolved =
-        resolve_season3_race(&ranking, &chaos, previous_king).map_err(ResolutionError::Resolve)?;
+        resolve_season3_race_with_rule(&ranking, &chaos, previous_king, input.shield_rule)
+            .map_err(ResolutionError::Resolve)?;
 
     let chaos_resolved = ChaosResolvedEvent {
         tick: ceil(input.duration_ms / (1000.0 / input.tick_rate)),
@@ -412,7 +427,16 @@ pub fn plan_resolution(input: &ResolutionInput<'_>) -> Result<ResolutionPlan, Re
         loser_player_ids: resolved
             .scar_outcomes
             .iter()
+            .filter(|outcome| outcome.is_chaos_loser())
             .map(|outcome| outcome.user_id.to_string())
+            .collect(),
+        shield_pass_downs: resolved
+            .scar_outcomes
+            .iter()
+            .filter_map(|outcome| {
+                let from = outcome.passed_from_user_id?;
+                Some((from.to_string(), outcome.user_id.to_string()))
+            })
             .collect(),
     };
 
@@ -430,9 +454,11 @@ pub fn plan_resolution(input: &ResolutionInput<'_>) -> Result<ResolutionPlan, Re
         })
         .collect();
     let prediction_outcomes = resolve_predictions(&active_predictions, &resolved.bottom_two);
+    // QP follows the Chaos card's own losers; a Luật rừng pass-down only moves a Scar.
     let loser_ids: Vec<i64> = resolved
         .scar_outcomes
         .iter()
+        .filter(|outcome| outcome.is_chaos_loser())
         .map(|outcome| outcome.user_id)
         .collect();
     let quack_rewards = official_race_quack_rewards(

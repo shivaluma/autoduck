@@ -488,7 +488,7 @@ export default function Season3Page() {
                   ? <GameButton variant="ghost" size="sm" onClick={() => void confirmShield(false)}>✓ ĐÃ BẬT · HUỶ</GameButton>
                   : <GameButton variant="sky" size="sm" icon="shield" disabled={viewer.shields < 1} onClick={() => void confirmShield(true)}>BẬT KHIÊN</GameButton>}>
                 <p className="text-sm text-white/75">{viewer.shields > 0
-                  ? 'Nếu bạn rơi vào nhóm thua của Chaos tuần này, Khiên sẽ cứu bạn khỏi nhận Sẹo. Khiên tiêu hao sau race.'
+                  ? 'Nếu bạn rơi vào nhóm thua của Chaos tuần này, Khiên sẽ cứu bạn khỏi nhận Sẹo (luật rừng: Sẹo chuyển sang vịt kế tiếp không bật Khiên). Khiên tiêu hao sau race.'
                   : 'Bạn chưa có Khiên — tích lũy 2 Sẹo để tự động rèn thành 1 Khiên.'}</p>
               </GamePanel>
             )}

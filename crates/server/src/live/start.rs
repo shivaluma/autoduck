@@ -203,6 +203,7 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
         events: &[],
         duration_ms: 0.0,
         tick_rate: f64::from(versions::RACE_TICK_RATE),
+        shield_rule: crate::season3::resolve::ShieldRule::PassDown,
     })
     .map_err(|error| conflict(format!("Chaos card không thể resolve: {error}")))?;
     let groups = chaos_groups_for_resolution(week.chaos_payload.as_deref())

@@ -4,6 +4,12 @@
 //! Boundary (`docs/racing-engine-plan.md`): the Chaos rule turns raw standings into a loser
 //! list; only this layer turns losers into Scars and Season Shield use. Every loser gets one
 //! Scar point unless their confirmed Shield protects them.
+//!
+//! **Luật rừng** ([`ShieldRule::PassDown`], the rule of Seasons 1 and 2, restored for S3 on
+//! 2026-11-30): a Shield that saves a Chaos loser passes the Scar to the next duck in the danger
+//! order (worst raw rank first; best first for REVERSE, whose losers are the raw Top 2) that is
+//! neither a loser nor shielded. Shielded ducks on the way are skipped. When no such duck is left,
+//! the Scar is simply blocked: a confirmed Shield always saves its owner.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -11,7 +17,7 @@ use std::fmt;
 use race_core::chaos::{ChaosError, ChaosPreparedState, RawChaosEntry, resolve_chaos_rule};
 use serde::Serialize;
 
-use super::cards::{ChaosCard, chaos_label};
+use super::cards::{ChaosCard, ChaosType, chaos_label};
 
 /// `Season3RankingEntry` (key order `userId, name, rank, hasShield`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -34,6 +40,28 @@ pub struct ScarOutcome {
     pub protected_by_shield: bool,
     pub shield_consumed: bool,
     pub reason: String,
+    /// The Shield owner whose Scar this duck took ([`ShieldRule::PassDown`]); `None` for the
+    /// Chaos card's own losers. Not serialised when `None`, so TS-era output is unchanged.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub passed_from_user_id: Option<i64>,
+}
+
+impl ScarOutcome {
+    /// One of the Chaos card's own losers (not a Shield pass-down victim).
+    #[must_use]
+    pub fn is_chaos_loser(&self) -> bool {
+        self.passed_from_user_id.is_none()
+    }
+}
+
+/// What a Shield does for a Chaos loser.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ShieldRule {
+    /// Luật rừng (S1, S2, and S3 from 2026-11-30): the Scar passes to the next unshielded duck.
+    #[default]
+    PassDown,
+    /// The S3 rule until 2026-11-30 (the TS oracle): the Shield only blocks its owner's Scar.
+    Independent,
 }
 
 /// `Season3Resolution`.
@@ -107,7 +135,20 @@ pub fn assert_ranking(ranking: &[Season3RankingEntry]) -> Result<(), ResolveErro
     Ok(())
 }
 
-/// `resolveSeason3Race(inputRanking, chaos, previousKing)`.
+/// `resolveSeason3Race(inputRanking, chaos, previousKing)` under the current rule
+/// ([`ShieldRule::PassDown`]).
+///
+/// # Errors
+/// See [`resolve_season3_race_with_rule`].
+pub fn resolve_season3_race(
+    input: &[Season3RankingEntry],
+    chaos: &ChaosCard,
+    previous_king: Option<PreviousKing>,
+) -> Result<Season3Resolution, ResolveError> {
+    resolve_season3_race_with_rule(input, chaos, previous_king, ShieldRule::PassDown)
+}
+
+/// `resolveSeason3Race` with an explicit [`ShieldRule`].
 ///
 /// # Errors
 /// An invalid ranking, or the Chaos rule's error (missing groups, a Wanted player outside the
@@ -115,10 +156,11 @@ pub fn assert_ranking(ranking: &[Season3RankingEntry]) -> Result<(), ResolveErro
 ///
 /// # Panics
 /// Never: a validated ranking has at least two entries and ranks that fit `u32`.
-pub fn resolve_season3_race(
+pub fn resolve_season3_race_with_rule(
     input: &[Season3RankingEntry],
     chaos: &ChaosCard,
     previous_king: Option<PreviousKing>,
+    shield_rule: ShieldRule,
 ) -> Result<Season3Resolution, ResolveError> {
     assert_ranking(input)?;
     let mut ranking = input.to_vec();
@@ -143,7 +185,7 @@ pub fn resolve_season3_race(
     let reasons = result.metadata.reason_by_player();
 
     // `ranking.filter((entry) => affectedIds.has(entry.userId))`, already in rank order.
-    let scar_outcomes: Vec<ScarOutcome> = ranking
+    let mut scar_outcomes: Vec<ScarOutcome> = ranking
         .iter()
         .zip(&player_ids)
         .filter(|(_, player_id)| result.loser_player_ids.contains(player_id))
@@ -165,9 +207,15 @@ pub fn resolve_season3_race(
                 protected_by_shield: protected,
                 shield_consumed: protected,
                 reason,
+                passed_from_user_id: None,
             }
         })
         .collect();
+    if shield_rule == ShieldRule::PassDown {
+        let passed = pass_down(&ranking, &scar_outcomes, chaos.chaos_type);
+        scar_outcomes.extend(passed);
+        scar_outcomes.sort_by_key(|outcome| outcome.rank);
+    }
 
     let winner = &ranking[0];
     let keeps_crown = previous_king.is_some_and(|king| {
@@ -207,6 +255,50 @@ pub fn resolve_season3_race(
         king_user_id: Some(king_user_id),
         king_streak,
     })
+}
+
+/// Luật rừng: one extra Scar per Shield-saved Chaos loser, taken by the next duck in the
+/// danger order that is neither a loser nor shielded (module docs). Saved losers hand their
+/// Scar on in danger order, so the worst-placed Shield owner's Scar goes first.
+fn pass_down(
+    ranking: &[Season3RankingEntry],
+    outcomes: &[ScarOutcome],
+    chaos_type: ChaosType,
+) -> Vec<ScarOutcome> {
+    // `ranking` is sorted by rank: worst first, except REVERSE (its losers are the raw Top 2).
+    let danger: Vec<&Season3RankingEntry> = if chaos_type == ChaosType::Reverse {
+        ranking.iter().collect()
+    } else {
+        ranking.iter().rev().collect()
+    };
+    let position = |user_id: i64| danger.iter().position(|entry| entry.user_id == user_id);
+    let mut saved: Vec<&ScarOutcome> = outcomes
+        .iter()
+        .filter(|outcome| outcome.protected_by_shield)
+        .collect();
+    saved.sort_by_key(|outcome| position(outcome.user_id));
+    let mut candidates = danger.iter().filter(|entry| {
+        !entry.has_shield
+            && !outcomes
+                .iter()
+                .any(|outcome| outcome.user_id == entry.user_id)
+    });
+    saved
+        .into_iter()
+        .map_while(|from| {
+            let entry = candidates.next()?;
+            Some(ScarOutcome {
+                user_id: entry.user_id,
+                name: entry.name.clone(),
+                rank: entry.rank,
+                scar_points: 1,
+                protected_by_shield: false,
+                shield_consumed: false,
+                reason: format!("Luật rừng: nhận Sẹo thay {} (Khiên)", from.name),
+                passed_from_user_id: Some(from.user_id),
+            })
+        })
+        .collect()
 }
 
 /// `applyScarEconomy`'s result.

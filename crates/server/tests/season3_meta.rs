@@ -29,8 +29,9 @@ use autoduck_server::season3::resolution::{
     plan_resolution, preflight_card,
 };
 use autoduck_server::season3::resolve::{
-    ChampionCandidate, Prediction, PreviousKing, Season3RankingEntry, apply_scar_economy,
-    resolve_predictions, resolve_season3_race, select_champion,
+    ChampionCandidate, Prediction, PreviousKing, Season3RankingEntry, ShieldRule,
+    apply_scar_economy, resolve_predictions, resolve_season3_race, resolve_season3_race_with_rule,
+    select_champion,
 };
 use autoduck_server::season3::schedule::{assert_season3_race_day, is_vietnam_monday};
 use autoduck_server::season3::test_mode::{RaceMode, can_start_test_race, race_mode};
@@ -182,13 +183,82 @@ fn bridge_does_not_auto_use_an_unconfirmed_shield() {
 }
 
 #[test]
-fn normal_keeps_vanilla_ranking_and_shield_protects_the_exact_bottom_two_duck() {
+fn normal_keeps_vanilla_ranking_and_shield_passes_the_scar_up_luat_rung() {
     let result =
         resolve_season3_race(&ranking(), &card(ChaosType::Normal, None, None), None).unwrap();
     assert_eq!(ids(&result.ranking), [1, 2, 3, 4, 5]);
     assert_eq!(ids(&result.bottom_two), [4, 5]);
+    assert_eq!(ids(&result.scar_victims), [3, 5]);
+    assert_eq!(ids(&result.protected_players), [4]);
+    let passed = result
+        .scar_outcomes
+        .iter()
+        .find(|outcome| outcome.user_id == 3)
+        .unwrap();
+    assert_eq!(passed.passed_from_user_id, Some(4));
+    assert!(!passed.is_chaos_loser());
+}
+
+#[test]
+fn independent_rule_keeps_the_old_s3_behaviour() {
+    let result = resolve_season3_race_with_rule(
+        &ranking(),
+        &card(ChaosType::Normal, None, None),
+        None,
+        ShieldRule::Independent,
+    )
+    .unwrap();
     assert_eq!(ids(&result.scar_victims), [5]);
     assert_eq!(ids(&result.protected_players), [4]);
+}
+
+/// Race #256 (2026-11-30, NORMAL): Dũng (8th) shielded, Minh (7th) not, Thanh (5th) and Tân
+/// (4th) shielded. Luật rừng hands Dũng's Scar to Tuấn (6th).
+#[test]
+fn luat_rung_skips_shielded_ducks_on_the_way_up() {
+    let ranking = vec![
+        entry(4, "Tâm", 1, false),
+        entry(2, "Lợi", 2, false),
+        entry(5, "Tân", 3, true),
+        entry(6, "Thanh", 4, true),
+        entry(7, "Tuấn", 5, false),
+        entry(3, "Minh", 6, false),
+        entry(1, "Dũng", 7, true),
+    ];
+    let result =
+        resolve_season3_race(&ranking, &card(ChaosType::Normal, None, None), None).unwrap();
+    assert_eq!(ids(&result.scar_victims), [7, 3]);
+    assert_eq!(ids(&result.protected_players), [1]);
+}
+
+#[test]
+fn luat_rung_blocks_the_scar_when_nobody_is_left_to_take_it() {
+    let ranking = vec![
+        entry(1, "A", 1, true),
+        entry(2, "B", 2, false),
+        entry(3, "C", 3, true),
+    ];
+    let result =
+        resolve_season3_race(&ranking, &card(ChaosType::Normal, None, None), None).unwrap();
+    // Losers B and C; C's Scar passes up past shielded A: nobody left, so it is blocked.
+    assert_eq!(ids(&result.scar_victims), [2]);
+    assert_eq!(ids(&result.protected_players), [3]);
+}
+
+#[test]
+fn luat_rung_passes_down_from_the_top_for_reverse() {
+    let ranking = vec![
+        entry(1, "A", 1, true),
+        entry(2, "B", 2, false),
+        entry(3, "C", 3, true),
+        entry(4, "D", 4, false),
+        entry(5, "E", 5, false),
+    ];
+    let result =
+        resolve_season3_race(&ranking, &card(ChaosType::Reverse, None, None), None).unwrap();
+    // Losers: raw Top 2 (A, B). A's Scar skips shielded C and lands on D.
+    assert_eq!(ids(&result.scar_victims), [2, 4]);
+    assert_eq!(ids(&result.protected_players), [1]);
 }
 
 #[test]
@@ -227,7 +297,7 @@ fn duo_and_constructors_eliminate_the_worst_group_including_shield_protection() 
         None,
     )
     .unwrap();
-    assert_eq!(ids(&constructors.scar_victims), [5]);
+    assert_eq!(ids(&constructors.scar_victims), [3, 5]);
     assert_eq!(ids(&constructors.protected_players), [4]);
 }
 
@@ -235,15 +305,19 @@ fn duo_and_constructors_eliminate_the_worst_group_including_shield_protection() 
 fn triple_cut_line_and_bounty_hunt_follow_their_declared_cutoffs() {
     let resolve = |chaos: ChaosCard| resolve_season3_race(&ranking(), &chaos, None).unwrap();
     let triple = resolve(card(ChaosType::TripleElimination, None, None));
-    assert_eq!(ids(&triple.scar_victims), [3, 5]);
+    assert_eq!(ids(&triple.scar_victims), [2, 3, 5]);
     assert_eq!(ids(&triple.protected_players), [4]);
     let cut_line = resolve(card(ChaosType::CutLine, None, None));
-    assert_eq!(ids(&cut_line.scar_victims), [5]);
+    assert_eq!(ids(&cut_line.scar_victims), [3, 5]);
     assert_eq!(ids(&cut_line.protected_players), [4]);
-    for target in [3, 4, 5] {
+    // Losers {4, 5} (escaped, or Wanted 4 caught): shielded 4 passes its Scar to 3.
+    for target in [3, 4] {
         let bounty = resolve(card(ChaosType::BountyHunt, Some(target), None));
-        assert_eq!(ids(&bounty.scar_victims), [5], "target {target}");
+        assert_eq!(ids(&bounty.scar_victims), [3, 5], "target {target}");
     }
+    // Wanted 5 caught: only 5 loses, nothing to pass.
+    let bounty = resolve(card(ChaosType::BountyHunt, Some(5), None));
+    assert_eq!(ids(&bounty.scar_victims), [5]);
 }
 
 #[test]
@@ -459,10 +533,12 @@ fn check_resolve(case: &Value) -> String {
         user_id: int(&case["previousKing"]["userId"]),
         streak: int(&case["previousKing"]["streak"]),
     });
-    match resolve_season3_race(
+    // The oracle ran the S3 Shield rule of its time (no Luật rừng pass-down).
+    match resolve_season3_race_with_rule(
         &ranking_entries(&case["ranking"]),
         &fixture_card(&case["chaos"]),
         previous_king,
+        ShieldRule::Independent,
     ) {
         Ok(resolution) => js(&resolution),
         Err(error) => error_view(&error.to_string(), "Error"),
@@ -801,6 +877,8 @@ fn check_t2(case: &Value) -> Vec<(&'static str, String, String)> {
         events: &events,
         duration_ms: result["durationMs"].as_f64().unwrap(),
         tick_rate: source["config"]["tickRate"].as_f64().unwrap(),
+        // The oracle ran the S3 rule of its time.
+        shield_rule: ShieldRule::Independent,
     };
     let expected = &case["expected"];
     let text = |value: &Value| {
@@ -976,6 +1054,7 @@ fn preflight_rejects_cards_that_cannot_resolve() {
         events: &[],
         duration_ms: 60_000.0,
         tick_rate: 60.0,
+        shield_rule: ShieldRule::PassDown,
     };
     for (chaos_type, target, payload) in [
         ("CONSTRUCTORS", None, Some("[[2,5,4,7],[3,6,1,14]]")),

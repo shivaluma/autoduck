@@ -36,6 +36,7 @@ use crate::season3::resolution::{
     MetaEvent, MetaPlayer, ResolutionError, ResolutionInput, ResolutionPlan, WeekPrediction,
     plan_resolution,
 };
+use crate::season3::resolve::ShieldRule;
 
 /// What [`resolve_finished_race`] did.
 #[derive(Debug, Clone, PartialEq)]
@@ -273,6 +274,7 @@ async fn resolve_in(
         events: &meta_events,
         duration_ms,
         tick_rate: f64::from(config.tick_rate),
+        shield_rule: ShieldRule::PassDown,
     };
     let plan = plan_resolution(&input)?;
     apply_plan(conn, race_id, race.is_test, &config, &week, &plan).await?;

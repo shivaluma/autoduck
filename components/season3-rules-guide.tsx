@@ -189,7 +189,7 @@ export function Season3RulesGuide() {
         </div>
 
         <div className="rounded-2xl border-2 border-[var(--color-ggd-gold)]/40 bg-[var(--color-ggd-gold)]/10 p-4 text-sm font-medium text-white/90">
-          🛡️ <b>Tóm tắt Khiên trong 1 câu:</b> Khi bạn tick chọn dùng Khiên ở bước Chuẩn Bị, Khiên sẽ luôn bị tiêu hao sau race đó; nếu bạn rơi vào nhóm thua của Chaos tuần đó, Khiên sẽ đỡ trọn vẹn và bạn <b>không bị nhận Sẹo</b>.
+          🛡️ <b>Tóm tắt Khiên trong 1 câu:</b> Khi bạn tick chọn dùng Khiên ở bước Chuẩn Bị, Khiên sẽ luôn bị tiêu hao sau race đó; nếu bạn rơi vào nhóm thua của Chaos tuần đó, Khiên sẽ đỡ trọn vẹn và bạn <b>không bị nhận Sẹo</b> — theo <b>luật rừng</b>, Sẹo đó chuyển sang chú vịt kế tiếp không bật Khiên.
         </div>
       </Section>
 

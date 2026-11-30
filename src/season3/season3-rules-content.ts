@@ -107,7 +107,7 @@ export const SCAR_SHIELD_RULES = [
       'Cách dùng: Trước khi race diễn ra (ở bước Chuẩn Bị), bạn tick chọn kích hoạt Khiên.',
       'Cơ chế tiêu hao: Khi đã chọn dùng, Khiên LUÔN TIÊU HAO (-1 Khiên) sau race đó, bất kể bạn về đích ở vị trí nào.',
       'Cơ chế bảo vệ: Nếu tuần đó bạn rơi vào nhóm thua của Chaos, Khiên sẽ đỡ trọn vẹn và bạn KHÔNG bị nhận Sẹo (+0 Sẹo).',
-      'Độc lập & công bằng: Khiên bảo vệ chính bạn và không đẩy hình phạt sang bất kỳ người chơi nào khác.',
+      'Luật rừng (như Season 1 & 2): Sẹo bạn né được sẽ chuyển sang chú vịt kế tiếp KHÔNG bật Khiên (tính từ cuối bảng lên; lá REVERSE thì từ đầu bảng xuống). Không còn ai để nhận thì Sẹo đó được bỏ qua.',
     ],
   },
 ] as const
