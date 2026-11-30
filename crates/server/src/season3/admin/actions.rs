@@ -98,21 +98,24 @@ impl ActionError {
     }
 }
 
-type ActionResult = Result<Response, ActionError>;
+pub(super) type ActionResult = Result<Response, ActionError>;
 
-fn fail(status: StatusCode, message: impl Into<std::borrow::Cow<'static, str>>) -> ActionError {
+pub(super) fn fail(
+    status: StatusCode,
+    message: impl Into<std::borrow::Cow<'static, str>>,
+) -> ActionError {
     ActionError::Fail(ApiError::new(status, message))
 }
 
-fn bad_request(message: impl Into<std::borrow::Cow<'static, str>>) -> ActionError {
+pub(super) fn bad_request(message: impl Into<std::borrow::Cow<'static, str>>) -> ActionError {
     fail(StatusCode::BAD_REQUEST, message)
 }
 
-fn internal(message: impl std::fmt::Display) -> ActionError {
+pub(super) fn internal(message: impl std::fmt::Display) -> ActionError {
     ActionError::Internal(anyhow::anyhow!("{message}"))
 }
 
-fn ok_json(body: &impl Serialize) -> Response {
+pub(super) fn ok_json(body: &impl Serialize) -> Response {
     Json(body).into_response()
 }
 
@@ -139,7 +142,7 @@ fn card_players<'a>(players: &[&'a PlayerWithUser]) -> Vec<Season3Player<'a>> {
 
 /// A Prisma `Int` lookup argument (`findUnique({ where: { id: body.weekId } })`): a JS number,
 /// truncated; anything else (or a number outside i64) is a validation error.
-fn lookup_id(value: Option<&Value>) -> Result<i64, ActionError> {
+pub(super) fn lookup_id(value: Option<&Value>) -> Result<i64, ActionError> {
     number(value)
         .and_then(prisma_int)
         .ok_or_else(|| internal("Argument `id`: Invalid value provided. Expected Int"))
@@ -201,6 +204,7 @@ pub async fn run(db: &Db, body: &Value) -> ActionResult {
         Some("unlock") => unlock(&mut tx, body, &season).await?,
         Some("end-season") => end_season(&mut tx, body, &season).await?,
         Some("reseed-week") => reseed_week(&mut tx, body, &season).await?,
+        Some("rerace-week") => super::rerace::rerace_week(&mut tx, body, &season).await?,
         _ => return Err(bad_request("Unknown Season 3 admin action")),
     };
     tx.commit().await?;
@@ -514,7 +518,10 @@ async fn open_week(
 }
 
 /// `skipped` → the players who race this week, in `season.players` order.
-fn active_players<'a>(season: &'a ActiveSeason, skipped: &[f64]) -> Vec<&'a PlayerWithUser> {
+pub(super) fn active_players<'a>(
+    season: &'a ActiveSeason,
+    skipped: &[f64],
+) -> Vec<&'a PlayerWithUser> {
     season
         .players
         .iter()
@@ -885,7 +892,7 @@ async fn toggle_skip(
 
 /// The `lock` loop: every active player without a `ready` loadout gets the auto loadout of
 /// `seed` (`selectAutoLoadout(seed, String(userId))`), upserted as `auto` with `lockedAt` now.
-async fn write_auto_loadouts(
+pub(super) async fn write_auto_loadouts(
     conn: &mut SqliteConnection,
     week_id: i64,
     active: &[&PlayerWithUser],

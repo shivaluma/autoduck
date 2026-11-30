@@ -756,3 +756,175 @@ async fn crash_recovery_both_branches() {
     assert_eq!(again.rows_changed, 0);
     assert_eq!(meta(&f).await, applied);
 }
+
+/// The Season columns a race changes, per user, in user order.
+async fn season_snapshot(
+    f: &Fixture,
+) -> Vec<(i64, i64, i64, i64, i64, i64, bool, i64, i64, i64, i64)> {
+    sqlx::query_as(
+        r#"SELECT "userId", "scars", "shields", "shieldsUsed", "predictionPoints", "kingStreak",
+             "isKing", "raceWins", "raceCount", "championshipPoints", "quackPoints"
+           FROM "SeasonPlayer" ORDER BY "userId""#,
+    )
+    .fetch_all(&f.db.reader)
+    .await
+    .unwrap()
+}
+
+async fn run_official(f: &Fixture, week_id: i64) -> i64 {
+    let (status, started) = admin(
+        f,
+        json!({ "action": "start-race", "weekId": week_id, "allowOffSchedule": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let race_id = started["raceId"].as_i64().unwrap();
+    wait_for("week resolved", async || {
+        scalar::<String>(
+            f,
+            &format!(r#"SELECT "status" FROM "SeasonWeek" WHERE "id" = {week_id}"#),
+        )
+        .await
+            == "resolved"
+    })
+    .await;
+    race_id
+}
+
+/// "Đua lại": a resolved official race is voided, every Season effect it had is taken back, the
+/// week is locked again on a new seed, and the re-race resolves normally.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn rerace_week_voids_the_race_and_restores_the_season() {
+    let f = fixture(options()).await;
+    let (status, created) = admin(&f, json!({ "action": "create-season" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let week_id = created["weekId"].as_i64().unwrap();
+
+    // Before the race: Bình holds a Scar and a Shield (and uses it), An is King, two predictions.
+    let mut conn = f.db.begin_write().await.unwrap();
+    for sql in [
+        r#"UPDATE "SeasonPlayer" SET "scars" = 1, "shields" = 1 WHERE "userId" = 2"#.to_owned(),
+        r#"UPDATE "SeasonPlayer" SET "isKing" = 1, "kingStreak" = 1 WHERE "userId" = 1"#.to_owned(),
+        format!(
+            r#"INSERT INTO "SeasonShieldChoice" ("weekId", "seasonPlayerId", "userId", "confirmedAt")
+               SELECT {week_id}, "id", "userId", 0 FROM "SeasonPlayer" WHERE "userId" = 2"#
+        ),
+        format!(
+            r#"INSERT INTO "SeasonPrediction" ("weekId", "predictorPlayerId", "predictorUserId", "targetUserId", "createdAt")
+               SELECT {week_id}, "id", "userId", 3, 0 FROM "SeasonPlayer" WHERE "userId" IN (1, 2)"#
+        ),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(sql))
+            .execute(&mut *conn)
+            .await
+            .unwrap();
+    }
+    conn.commit().await.unwrap();
+    let (status, locked) = admin(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let before = season_snapshot(&f).await;
+    let seed_before: String = scalar(
+        &f,
+        &format!(r#"SELECT "raceSeed" FROM "SeasonWeek" WHERE "id" = {week_id}"#),
+    )
+    .await;
+
+    let race_id = run_official(&f, week_id).await;
+    assert_ne!(
+        season_snapshot(&f).await,
+        before,
+        "the race changed the season"
+    );
+
+    // An unknown week is refused.
+    let (status, refused) = admin(&f, json!({ "action": "rerace-week", "weekId": 999 })).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "{refused}");
+
+    let (status, reraced) = admin(&f, json!({ "action": "rerace-week", "weekId": week_id })).await;
+    assert_eq!(status, StatusCode::OK, "{reraced}");
+    assert_eq!(reraced["voidedRaceId"], race_id);
+    assert_eq!(reraced["qpShortfalls"], json!([]));
+    assert_eq!(
+        season_snapshot(&f).await,
+        before,
+        "every Season effect taken back"
+    );
+    let (week_status, week_race, recap, seed_after, previous): (
+        String,
+        Option<i64>,
+        Option<String>,
+        String,
+        String,
+    ) = sqlx::query_as(
+        r#"SELECT "status", "raceId", "recap", "raceSeed", "previousRaceSeeds" FROM "SeasonWeek" WHERE "id" = ?"#,
+    )
+    .bind(week_id)
+    .fetch_one(&f.db.reader)
+    .await
+    .unwrap();
+    assert_eq!(
+        (week_status.as_str(), week_race, recap),
+        ("locked", None, None)
+    );
+    assert_ne!(seed_after, seed_before);
+    assert_eq!(previous, serde_json::to_string(&[&seed_before]).unwrap());
+    assert_eq!(
+        scalar::<i64>(
+            &f,
+            r#"SELECT COALESCE(SUM("pointsAwarded"), 0) FROM "SeasonPrediction""#
+        )
+        .await,
+        0
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &f,
+            &format!(
+                r#"SELECT SUM("amount") FROM "CurrencyTransaction" WHERE "raceId" = {race_id}"#
+            )
+        )
+        .await,
+        0,
+        "every QP grant has its take-back"
+    );
+    let verdict: String = scalar(
+        &f,
+        &format!(r#"SELECT "finalVerdict" FROM "Race" WHERE "id" = {race_id}"#),
+    )
+    .await;
+    assert!(verdict.starts_with("🔁 ĐÃ ĐUA LẠI"), "{verdict}");
+    assert_eq!(
+        scalar::<i64>(
+            &f,
+            &format!(
+                r#"SELECT COUNT(*) FROM "RaceEngineEvent" WHERE "raceId" = {race_id} AND "type" = 'RACE_VOIDED'"#
+            )
+        )
+        .await,
+        1
+    );
+    // The voided race keeps its page.
+    let (status, detail) = get(&f, &format!("/api/races/{race_id}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(detail["status"], "finished");
+
+    // Re-racing a week that is locked again is refused.
+    let (status, again) = admin(&f, json!({ "action": "rerace-week", "weekId": week_id })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{again}");
+
+    // The re-race runs and resolves on the restored season.
+    let rerun = run_official(&f, week_id).await;
+    assert_ne!(rerun, race_id);
+    assert_eq!(
+        scalar::<i64>(&f, r#"SELECT SUM("raceCount") FROM "SeasonPlayer""#).await,
+        3
+    );
+    assert_eq!(
+        scalar::<i64>(
+            &f,
+            r#"SELECT COUNT(*) FROM "SeasonPlayer" WHERE "isKing" = 1"#
+        )
+        .await,
+        1
+    );
+}

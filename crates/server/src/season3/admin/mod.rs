@@ -6,6 +6,7 @@
 //! - [`actions`]: the POST actions (`create-season`, `open-week`, `set-chaos`, `toggle-skip`,
 //!   `lock`, `unlock`, `extend-season`, `end-season`, the new `reseed-week`; `start-race` is
 //!   Phase 5 and answers 501);
+//! - [`rerace`]: `rerace-week` ("Đua lại"): voids a resolved official race and re-locks its week;
 //! - [`seed`]: `createRaceSeed()` and the `set-chaos` clock, deterministic under `test-rng`;
 //! - [`js`]: JS number printing and Prisma `Int` coercion for request bodies.
 //!
@@ -15,5 +16,6 @@ pub mod actions;
 pub mod dashboard;
 pub mod js;
 pub mod ops;
+pub mod rerace;
 pub mod rows;
 pub mod seed;

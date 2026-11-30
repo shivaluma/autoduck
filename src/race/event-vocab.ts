@@ -3,7 +3,8 @@
  *
  * GET /api/races/:id returns RaceEngineEvent rows ORDER BY id. Two kinds share that table:
  * - engine events: the simulation's own stream, in emission order. Their ticks never decrease.
- * - meta events: written by Season meta after the race (CHAOS_RESOLVED, QP_TRACK_REWARD_GRANTED). They are
+ * - meta events: written by Season meta after the race (CHAOS_RESOLVED, QP_TRACK_REWARD_GRANTED, and RACE_VOIDED
+ *   when the host re-races the week). They are
  *   inserted later but can carry an earlier tick, and the canvas never plays them.
  *
  * The normalisers are tolerant of historical shapes (null source/target, missing or string metadata), so
@@ -11,7 +12,7 @@
  */
 import type { RaceEvent, RaceEventType, RecordedWildItemInput } from '@/src/engine/protocol'
 
-export const META_EVENT_TYPES: ReadonlySet<string> = new Set(['CHAOS_RESOLVED', 'QP_TRACK_REWARD_GRANTED'])
+export const META_EVENT_TYPES: ReadonlySet<string> = new Set(['CHAOS_RESOLVED', 'QP_TRACK_REWARD_GRANTED', 'RACE_VOIDED'])
 
 export function isMetaEvent(event: Pick<RaceEvent, 'type'>) {
   return META_EVENT_TYPES.has(event.type)

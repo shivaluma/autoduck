@@ -158,6 +158,9 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
   if (!race) return <main className="flex min-h-screen items-center justify-center p-6 text-white"><GamePanel tone="dark" icon="flag" title="Không tìm thấy race"><GameLink href="/season-3" variant="ghost" icon="duck">Về ao</GameLink></GamePanel></main>
 
   const isLive = race.status === 'pending' || race.status === 'running'
+  // The host re-raced the week ("Đua lại"): this result no longer counts. A server meta event,
+  // so it is not in the engine's RaceEventType (adding it there would change ENGINE_BUILD_ID).
+  const voided = (race.engine?.events ?? []).some((event) => String(event.type) === 'RACE_VOIDED')
   const victims = officialRanking.filter((player) => player.gotScar)
   const victimNames = victims.map((p) => p.displayName ?? p.name)
 
@@ -175,8 +178,15 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
       <Link to="/season-3" className="gx-btn ml-auto" data-variant="ghost" data-size="sm"><UiIcon name="duck" size={20} />Về ao</Link>
     </header>
 
+    {voided && (
+      <section className="gx-panel border-[var(--color-ggd-orange)] p-5 text-center">
+        <div className="gx-title text-2xl text-[var(--color-ggd-orange)]">🔁 Race này đã bị huỷ — tuần này đã ĐUA LẠI</div>
+        <p className="mt-2 text-sm text-white/70">Sẹo, Khiên, điểm, QP và King của race này đã được hoàn lại. Kết quả chính thức nằm ở race mới của tuần.</p>
+      </section>
+    )}
+
     {/* Personalized User Prediction Banner */}
-    {race.seasonPrediction && (
+    {race.seasonPrediction && !voided && (
       <section className="gx-panel p-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">

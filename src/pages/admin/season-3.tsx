@@ -107,7 +107,18 @@ export default function AdminSeason3Page() {
   const [openWeekTargetUserId, setOpenWeekTargetUserId] = useState<number | ''>('')
   const [extraWeeks, setExtraWeeks] = useState(1)
 
-  const currentWeek = useMemo(() => (data?.weeks ?? []).find((week) => week.status !== 'resolved') ?? null, [data])
+  // A re-raced week ("Đua lại") is locked again while a later week may already be open: it comes first.
+  const currentWeek = useMemo(() => {
+    const weeks = data?.weeks ?? []
+    return weeks.find((week) => week.status === 'racing' || week.status === 'locked') ?? weeks.find((week) => week.status !== 'resolved') ?? null
+  }, [data])
+  // Only the newest resolved week can be re-raced, and only while no other week is racing or locked.
+  const reraceableWeekId = useMemo(() => {
+    const weeks = data?.weeks ?? []
+    if (weeks.some((week) => week.status === 'racing' || week.status === 'locked')) return null
+    const resolved = weeks.filter((week) => week.status === 'resolved' && week.raceId)
+    return resolved.reduce<(typeof resolved)[number] | null>((latest, week) => (!latest || week.weekNumber > latest.weekNumber ? week : latest), null)?.id ?? null
+  }, [data])
   const nameById = useMemo(() => new Map((data?.players ?? []).map((player) => [player.id, player.name])), [data])
   const activePlayers = useMemo(() => (data?.players ?? []).filter((p) => !currentWeek?.skippedPlayerIds.includes(p.id)), [data?.players, currentWeek?.skippedPlayerIds])
   const activePlayerCount = (data?.players?.length ?? 0) - (currentWeek?.skippedPlayerIds.length ?? 0)
@@ -152,6 +163,12 @@ export default function AdminSeason3Page() {
     const result = await callAdmin(secret, body)
     setMessage(result.data.error ?? (result.response.ok ? 'Đã cập nhật.' : 'Có lỗi.'))
     if (result.response.ok) await refresh()
+  }
+
+  async function rerace(week: { id: number; weekNumber: number; raceId?: number | null }) {
+    const ok = window.confirm(`ĐUA LẠI tuần ${week.weekNumber}?\n\nRace #${week.raceId} sẽ bị huỷ: Sẹo, Khiên, điểm, QP và King của race đó được hoàn lại, tuần quay về LOCKED với seed mới. Sau đó bấm bắt đầu để đua lại.`)
+    if (!ok) return
+    await act({ action: 'rerace-week', weekId: week.id })
   }
 
   async function startTestRace() {
@@ -424,7 +441,7 @@ export default function AdminSeason3Page() {
         )}
         {canStartSeason3TestRace(currentWeek.status) && <div className="mt-5 flex flex-wrap items-center gap-3">
           {currentWeek.status === 'open' && <button onClick={() => void act({ action: 'lock', weekId: currentWeek.id })} className="rounded-xl bg-[var(--color-ggd-gold)] px-5 py-3 font-black text-[var(--color-ggd-outline)] transition-transform hover:scale-105">🔒 KHÓA CHUẨN BỊ (LOCK PREP)</button>}
-          {currentWeek.status === 'locked' && <><button onClick={() => void act({ action: 'start-race', weekId: currentWeek.id })} className="rounded-xl bg-[var(--color-ggd-neon-green)] px-5 py-3 font-black text-[var(--color-ggd-outline)] transition-transform hover:scale-105">🏁 BẮT ĐẦU CUỘC ĐUA CHÍNH THỨC</button><button onClick={() => void act({ action: 'unlock', weekId: currentWeek.id })} className="rounded-xl border-2 border-white/20 px-5 py-3 font-black hover:bg-white/10">↩ MỞ LẠI CHUẨN BỊ (UNLOCK)</button></>}
+          {currentWeek.status === 'locked' && <><button onClick={() => void act({ action: 'start-race', weekId: currentWeek.id })} className="rounded-xl bg-[var(--color-ggd-neon-green)] px-5 py-3 font-black text-[var(--color-ggd-outline)] transition-transform hover:scale-105">🏁 BẮT ĐẦU CUỘC ĐUA CHÍNH THỨC</button><button onClick={() => void act({ action: 'start-race', weekId: currentWeek.id, allowOffSchedule: true })} className="rounded-xl border-2 border-[var(--color-ggd-neon-green)] px-5 py-3 font-black text-[var(--color-ggd-neon-green)] hover:bg-white/10">⚡ ĐUA NGAY (NGOÀI LỊCH THỨ HAI)</button><button onClick={() => void act({ action: 'unlock', weekId: currentWeek.id })} className="rounded-xl border-2 border-white/20 px-5 py-3 font-black hover:bg-white/10">↩ MỞ LẠI CHUẨN BỊ (UNLOCK)</button></>}
           <span className="text-sm text-white/60">Khóa chuẩn bị khi mọi người đã setup xong. Cuộc đua chính thức chỉ chạy vào thứ Hai.</span>
         </div>}
         {currentWeek.status === 'racing' && currentWeek.raceId && <div className="mt-5 flex flex-wrap items-center gap-3">
@@ -569,7 +586,10 @@ export default function AdminSeason3Page() {
           {data.weeks.filter((week) => week.status === 'resolved').map((week) => <div key={week.id} className="whitespace-pre-wrap rounded-xl bg-black/20 p-4">
             <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <div className="font-black text-[var(--color-ggd-gold)]">TUẦN {week.weekNumber} · LÁ BÀI {week.chaosType}</div>
-              {week.raceId && <Link to={`/season-3/race/${week.raceId}`} className="rounded-lg border border-white/20 px-3 py-1 text-xs font-black hover:bg-white/10">▶ XEM LẠI REPLAY</Link>}
+              <div className="flex flex-wrap gap-2">
+                {week.raceId && <Link to={`/season-3/race/${week.raceId}`} className="rounded-lg border border-white/20 px-3 py-1 text-xs font-black hover:bg-white/10">▶ XEM LẠI REPLAY</Link>}
+                {week.id === reraceableWeekId && <button onClick={() => void rerace(week)} className="rounded-lg border border-[var(--color-ggd-orange)] px-3 py-1 text-xs font-black text-[var(--color-ggd-orange)] hover:bg-white/10">🔁 ĐUA LẠI</button>}
+              </div>
             </div>
             {week.recap}
           </div>)}
