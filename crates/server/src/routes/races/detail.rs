@@ -292,10 +292,21 @@ async fn load(
     // versions are served as stored.
     let engine_config = parse_json_or(race.engine_config_json.as_deref(), Value::Null);
 
+    // The start stores who has a Shield slot; nobody sees it before the race runs.
+    let shields_hidden = race
+        .engine_version
+        .as_deref()
+        .and_then(engine_major)
+        .is_some_and(|major| major >= 2)
+        && !matches!(
+            race.engine_state.as_str(),
+            "RACING" | "FINISHED" | "RESOLVED" | "ARCHIVED"
+        );
+
     let engine = match race.engine_version.as_deref() {
         Some(version) if !version.is_empty() => {
             // TS-era rows keep `publicRaceEngineVisibility`; engine ≥ 2 rows follow D17: seed
-            // and config only once the race is RACING or later (the outcome is fixed at lock).
+            // and config only once the race is RACING or later (the start fixes the outcome).
             let reveal = if engine_major(version).is_some_and(|major| major >= 2) {
                 matches!(
                     race.engine_state.as_str(),
@@ -363,7 +374,7 @@ async fn load(
             "name": u.name,
             "displayName": p.display_name,
             "avatarUrl": u.avatar_url,
-            "usedShield": p.used_shield,
+            "usedShield": p.used_shield && !shields_hidden,
             "shieldId": p.shield_id,
             "shieldChargesAtStart": p.shield_charges_at_start,
             "shieldBackfired": p.shield_backfired,

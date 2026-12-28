@@ -10,8 +10,7 @@
 //!   `GET ?report=ops` → the ops report with the replay-track gate.
 //! - `POST` → `{ action, … }`. The body is parsed before the auth check, as in TS: a body that
 //!   isn't JSON is `400 {"error":"Invalid JSON"}` even without a secret. `start-race` runs on the
-//!   live hub ([`crate::live::start`], Phase 5); `reseed-week` is new (see
-//!   [`crate::season3::admin::actions`]).
+//!   live hub ([`crate::live::start`], Phase 5).
 //!
 //! The TS GET has no try/catch, so its failures are Next's empty-body 500; Rust answers the API
 //! error shape (`uncaught-throw-500-body` in the accept list).

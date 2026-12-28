@@ -28,6 +28,10 @@ and `race-cli balance fairness` on 8-duck lobbies unless noted; raw output is in
 | D21 | The incident report says nothing about "entering the losing group" under group cards | Evaluate the card on every sample | Under DUO and CONSTRUCTORS the losing group depends on the whole standings at that moment; a sentence built from the final losers would be invented (RACE-08) |
 | D22 | Frame rate is reported as a comparison with S3.17, not as an absolute | Quote the headless numbers as the product's frame rate | The only machine was busy and the browser headless; the comparison is valid under those conditions, the absolute is not |
 | D23 | Shield rules are proposed, not shipped; three seed and secrecy leaks that need no rule change are closed | Ship slots and the cooldown now | They change who gets a Scar in the middle of a season and five choices belong to the owner (`16-shield-mechanics.md`) |
+| D24 | Two Shield slots per race, fixed; the four open choices of `16` §9 decided (supersedes D23) | A quarter of the lobby; waiting for the next season | The owner fixed 2 and delegated the rest on 2026-12-28. The season has 4 weeks and 4 Shields left, so every Shield can still be used under the new rules |
+| D25 | The start draws the race seed; the week's seed only decides loadouts and slots and lives as long as the week | Keep one seed from the lock; throw the week's seed away at `unlock` | A result that does not exist cannot leak. A week seed that survives `unlock` cannot be redrawn by locking again. `reseed-week` had no job left and was removed |
+| D26 | A DB error after the finish leaves the race in `FINISHED` for crash recovery | Mark it failed and reopen the week, as before | Everybody has seen the result; running the week again would be a second draw |
+| D27 | The host page says nothing about Shield requests, not even how many | Show a count | The host races too, and needs nothing from that number |
 
 ## Rejected ideas
 

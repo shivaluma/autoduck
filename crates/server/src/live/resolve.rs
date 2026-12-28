@@ -17,9 +17,8 @@
 //!
 //! Inputs, as TS loads them: the week (official: the week whose `raceId` is this race; test: the
 //! week the race was started on, or after a restart the newest week of the active season), its
-//! season's players in Prisma's include order with their users, the week's Shield choices
-//! (official races only: a test race resolves with none, see [`shield_choices`]) and
-//! predictions, and the engine result read back from T1: standings from the official
+//! season's players in Prisma's include order with their users, the race's Shield slots
+//! ([`shield_slot_holders`]) and the week's predictions, and the engine result read back from T1: standings from the official
 //! participants' `initialRank` (T1 writes the raw engine ranks), events from `RaceEngineEvent` in
 //! emission order, `durationMs` = the largest official `finishTimeMs`.
 
@@ -150,7 +149,7 @@ async fn resolve_in(
 
     let week = load_week(conn, race_id, race.is_test, week_hint).await?;
     let players = load_players(conn, week.season_id).await?;
-    let shield_choice_player_ids = shield_choices(conn, week.id, race.is_test).await?;
+    let shield_choice_player_ids = shield_slot_holders(conn, race_id, week.season_id).await?;
     let predictions: Vec<WeekPrediction> = sqlx::query_as::<_, (i64, i64, i64)>(
         r#"SELECT "id", "predictorUserId", "targetUserId" FROM "SeasonPrediction"
            WHERE "weekId" = ? LIMIT ? OFFSET ?"#,
@@ -278,26 +277,24 @@ async fn resolve_in(
     })
 }
 
-/// The `SeasonPlayer.id`s whose Season Shield counts in this resolution.
+/// The `SeasonPlayer.id`s with a Shield slot in this race: `RaceParticipant.usedShield`, which
+/// the start wrote ([`crate::season3::shield_slots`]).
 ///
-/// A **test** race never sees the week's choices: it runs while prep is open, its
-/// `RaceParticipant.usedShield` and `CHAOS_RESOLVED.shieldPassDowns` are public, and everybody
-/// could still switch a Shield on or off after reading them. So it resolves with no Shield at
-/// all, whichever week [`load_week`] picked (the live hint or the crash-recovery fallback).
-async fn shield_choices(
+/// The week's `SeasonShieldChoice` rows are only requests, so they are not read here. A test
+/// race has no slots.
+async fn shield_slot_holders(
     conn: &mut SqliteConnection,
-    week_id: i64,
-    is_test: bool,
+    race_id: i64,
+    season_id: i64,
 ) -> Result<Vec<i64>, sqlx::Error> {
-    if is_test {
-        return Ok(Vec::new());
-    }
     sqlx::query_scalar(
-        r#"SELECT "seasonPlayerId" FROM "SeasonShieldChoice" WHERE "weekId" = ? LIMIT ? OFFSET ?"#,
+        r#"SELECT "SeasonPlayer"."id" FROM "RaceParticipant"
+           JOIN "SeasonPlayer" ON "SeasonPlayer"."userId" = "RaceParticipant"."userId"
+           WHERE "RaceParticipant"."raceId" = ? AND "RaceParticipant"."usedShield" = 1
+             AND "RaceParticipant"."cloneIndex" IS NULL AND "SeasonPlayer"."seasonId" = ?"#,
     )
-    .bind(week_id)
-    .bind(-1_i64)
-    .bind(0_i64)
+    .bind(race_id)
+    .bind(season_id)
     .fetch_all(conn)
     .await
 }

@@ -672,8 +672,8 @@ pub fn plan_resolution(input: &ResolutionInput<'_>) -> Result<ResolutionPlan, Re
 /// order, with no predictions, events or Shield choices. A card that fails here fails for every
 /// finish order (a ghost or absent Wanted target, DUO/CONSTRUCTORS groups naming a ghost, a
 /// foreign or skipped player, a missing team, an unknown `chaosType`), so `start-race` can refuse
-/// it before T1 instead of running the race live and failing at T2. `reseed-week` cannot fix
-/// such a card: only `set-chaos`/`toggle-skip` redraw it.
+/// it before T1 instead of running the race live and failing at T2.
+/// Only `set-chaos`/`toggle-skip` redraw such a card.
 ///
 /// `input.standings`, `events`, `predictions` and `shield_choice_player_ids` are ignored.
 ///

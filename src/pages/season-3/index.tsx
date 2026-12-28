@@ -52,7 +52,8 @@ type SeasonData = {
     predictionTargetUserId?: number | null
     predictionTargetName?: string | null
     predictionTargetAvatarUrl?: string | null
-    shieldConfirmed: boolean
+    /** The viewer's own Shield; null without a personal link or when sitting the week out. */
+    shieldState: ShieldState | null
     loadoutReadyCount: number
     loadout: { itemIds: RaceItemId[]; status: string }
     raceId: number | null
@@ -70,6 +71,18 @@ const chaosNames: Record<string, string> = {
   CUT_LINE: 'CUT LINE',
   CONSTRUCTORS: 'CONSTRUCTORS',
   BOUNTY_HUNT: 'BOUNTY HUNT',
+}
+
+type ShieldState = 'none' | 'resting' | 'available' | 'requested' | 'granted' | 'denied'
+
+/** What the player page says about the viewer's Shield, before and after the week is locked. */
+const SHIELD_COPY: Record<ShieldState, { status: string; detail: string }> = {
+  none: { status: 'Chưa có Khiên', detail: 'Bạn chưa có Khiên — tích lũy 2 Sẹo để tự động rèn thành 1 Khiên.' },
+  resting: { status: 'Khiên đang nghỉ', detail: 'Bạn vừa dùng Khiên ở lần đua trước, nên lần này Khiên nghỉ. Đua xong lần này là dùng lại được.' },
+  available: { status: 'Chưa đăng ký', detail: 'Mỗi tuần có tối đa 2 suất Khiên. Nhiều người đăng ký hơn thì ưu tiên ai dùng Khiên ít hơn trong mùa; bằng nhau thì bốc thăm. Có suất thì mất 1 Khiên dù về đích ở đâu, không có suất thì giữ nguyên Khiên.' },
+  requested: { status: 'Đã đăng ký', detail: 'Khoá tuần là biết có suất hay không. Từ giờ tới lúc đó vẫn huỷ được. Không có suất thì Khiên vẫn còn nguyên.' },
+  granted: { status: 'Có suất Khiên', detail: 'Tuần này bạn có Khiên. Lá Chaos có xử thua bạn thì Sẹo cũng né sang vịt kế tiếp không có suất Khiên. Đua xong mất 1 Khiên.' },
+  denied: { status: 'Hết suất', detail: 'Tuần này 2 suất đã thuộc về người khác. Bạn vẫn giữ nguyên Khiên, tuần sau đăng ký tiếp nhé.' },
 }
 
 export default function Season3Page() {
@@ -405,7 +418,7 @@ export default function Season3Page() {
                 <div className="mt-4 grid gap-2 md:grid-cols-3">
                   <QuestRow done={loadoutDone} label="Chọn trang bị" detail={loadoutDone ? `${week.loadout.itemIds.map((id) => data.raceItems.find((item) => item.id === id)?.name).filter(Boolean).join(' + ') || 'Tự động'}` : '1 Món Chính + 1 Món Phụ'} />
                   <QuestRow done={week.predictionSubmitted} label="Dự đoán ai bị làm dzịt" detail={week.predictionTargetName ? `Đã chọn ${week.predictionTargetName}` : '+1 Tiên Tri nếu trúng'} />
-                  <QuestRow done={week.shieldConfirmed} label="Bật Khiên (tuỳ chọn)" detail={viewer.shields > 0 ? `${viewer.shields} Khiên sẵn sàng` : 'Chưa có Khiên'} />
+                  <QuestRow done={week.shieldState === 'requested' || week.shieldState === 'granted'} label="Khiên (tuỳ chọn)" detail={SHIELD_COPY[week.shieldState ?? 'none'].status} />
                 </div>
                 {week.status === 'racing' && week.raceId && (
                   <div className="mt-4 flex justify-center"><GameLink href={`/season-3/race/${week.raceId}`} variant="mint" size="lg" icon="flag">VÀO XEM ĐUA LIVE</GameLink></div>
@@ -484,12 +497,16 @@ export default function Season3Page() {
 
             {raceWeekOpen && week && viewer && (
               <GamePanel tone="sky" icon="shield" kicker="TUỲ CHỌN" title="Khiên cứu mạng"
-                actions={week.shieldConfirmed
-                  ? <GameButton variant="ghost" size="sm" onClick={() => void confirmShield(false)}>✓ ĐÃ BẬT · HUỶ</GameButton>
-                  : <GameButton variant="sky" size="sm" icon="shield" disabled={viewer.shields < 1} onClick={() => void confirmShield(true)}>BẬT KHIÊN</GameButton>}>
-                <p className="text-sm text-white/75">{viewer.shields > 0
-                  ? 'Nếu bạn rơi vào nhóm thua của Chaos tuần này, Khiên sẽ cứu bạn khỏi nhận Sẹo (luật rừng: Sẹo chuyển sang vịt kế tiếp không bật Khiên). Khiên tiêu hao sau race.'
-                  : 'Bạn chưa có Khiên — tích lũy 2 Sẹo để tự động rèn thành 1 Khiên.'}</p>
+                actions={week.shieldState === 'requested'
+                  ? <GameButton variant="ghost" size="sm" onClick={() => void confirmShield(false)}>✓ ĐÃ ĐĂNG KÝ · HUỶ</GameButton>
+                  : <GameButton variant="sky" size="sm" icon="shield" disabled={week.shieldState !== 'available'} onClick={() => void confirmShield(true)}>ĐĂNG KÝ DÙNG KHIÊN</GameButton>}>
+                <p className="text-sm text-white/75">{SHIELD_COPY[week.shieldState ?? 'none'].detail}</p>
+              </GamePanel>
+            )}
+
+            {(week?.shieldState === 'granted' || week?.shieldState === 'denied') && (
+              <GamePanel tone="sky" icon="shield" kicker="KHIÊN TUẦN NÀY" title={week.shieldState === 'granted' ? 'Bạn có suất Khiên' : 'Hết suất Khiên'}>
+                <p className="text-sm text-white/75">{SHIELD_COPY[week.shieldState].detail}</p>
               </GamePanel>
             )}
 

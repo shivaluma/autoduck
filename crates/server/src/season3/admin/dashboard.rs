@@ -13,12 +13,12 @@ use sqlx::SqliteConnection;
 use super::js::JsNum;
 use super::rows::{
     ITEM_TELEMETRY_COLUMNS, ItemTelemetryDbRow, LOADOUT_COLUMNS, PICKUP_TELEMETRY_COLUMNS,
-    PREDICTION_COLUMNS, PickupTelemetryDbRow, REWARD_COLUMNS, RaceStatusRow, SHIELD_CHOICE_COLUMNS,
-    SeasonLoadoutRow, SeasonPredictionRow, SeasonRewardRow, SeasonShieldChoiceRow, SeasonWeekRow,
-    UserSummaryRow, WEEK_COLUMNS, active_season_latest, fetch_in, unique_ids,
+    PREDICTION_COLUMNS, PickupTelemetryDbRow, REWARD_COLUMNS, RaceStatusRow, SeasonLoadoutRow,
+    SeasonPredictionRow, SeasonRewardRow, SeasonWeekRow, UserSummaryRow, WEEK_COLUMNS,
+    active_season_latest, fetch_in, unique_ids,
 };
 use crate::cosmetics::js::{encode_uri_component, stringify};
-use crate::cosmetics::rows::{SEASON_PLAYER_COLUMNS, SeasonPlayerRow, USER_COLUMNS, UserRow};
+use crate::cosmetics::rows::{SEASON_PLAYER_COLUMNS, SeasonPlayerRow};
 use crate::season3::balance::{
     ItemTelemetryRow, PickupSummary, PickupTelemetryRow, TelemetrySummary, balance_summary,
 };
@@ -88,7 +88,6 @@ struct WeekSummary {
     missing_loadout_names: Vec<String>,
     missing_prediction_names: Vec<String>,
     fully_ready_user_ids: Vec<i64>,
-    shield_confirmations: Vec<String>,
     recap: Option<String>,
     race_id: Option<i64>,
     race_status: Option<String>,
@@ -234,15 +233,6 @@ pub async fn load(conn: &mut SqliteConnection) -> anyhow::Result<Dashboard> {
         "",
     )
     .await?;
-    let shield_choices: Vec<SeasonShieldChoiceRow> = fetch_in(
-        conn,
-        SHIELD_CHOICE_COLUMNS,
-        "SeasonShieldChoice",
-        "weekId",
-        &week_ids,
-        "",
-    )
-    .await?;
     let race_ids = unique_ids(weeks.iter().filter_map(|week| week.race_id));
     let races: Vec<RaceStatusRow> = fetch_in(
         conn,
@@ -253,21 +243,6 @@ pub async fn load(conn: &mut SqliteConnection) -> anyhow::Result<Dashboard> {
         "",
     )
     .await?;
-    // `shieldChoices: { include: { seasonPlayer: { include: { user: true } } } }`.
-    let choice_player_ids = unique_ids(shield_choices.iter().map(|choice| choice.season_player_id));
-    let choice_players: Vec<SeasonPlayerRow> = fetch_in(
-        conn,
-        SEASON_PLAYER_COLUMNS,
-        "SeasonPlayer",
-        "id",
-        &choice_player_ids,
-        "",
-    )
-    .await?;
-    let choice_user_ids = unique_ids(choice_players.iter().map(|player| player.user_id));
-    let choice_users: Vec<UserRow> =
-        fetch_in(conn, USER_COLUMNS, "User", "id", &choice_user_ids, "").await?;
-
     // The season's races, in week order (`weeksPlan.flatMap(week => week.race ? [week.race.id] : [])`).
     let season_race_ids: Vec<i64> = weeks
         .iter()
@@ -302,20 +277,8 @@ pub async fn load(conn: &mut SqliteConnection) -> anyhow::Result<Dashboard> {
             .map(|user| user.name.as_str())
             .ok_or_else(|| anyhow::anyhow!("season player user {user_id} is missing"))
     };
-    let choice_name = |season_player_id: i64| -> anyhow::Result<String> {
-        let player = choice_players
-            .iter()
-            .find(|player| player.id == season_player_id)
-            .ok_or_else(|| anyhow::anyhow!("shield choice player {season_player_id} is missing"))?;
-        choice_users
-            .iter()
-            .find(|user| user.id == player.user_id)
-            .map(|user| user.name.clone())
-            .ok_or_else(|| anyhow::anyhow!("shield choice user {} is missing", player.user_id))
-    };
     let mut predictions_by_week = group(predictions, |row| row.week_id);
     let mut loadouts_by_week = group(loadouts, |row| row.week_id);
-    let mut choices_by_week = group(shield_choices, |row| row.week_id);
 
     let player_summaries = players
         .iter()
@@ -349,7 +312,6 @@ pub async fn load(conn: &mut SqliteConnection) -> anyhow::Result<Dashboard> {
             .collect();
         let week_predictions = predictions_by_week.remove(&week.id).unwrap_or_default();
         let week_loadouts = loadouts_by_week.remove(&week.id).unwrap_or_default();
-        let week_choices = choices_by_week.remove(&week.id).unwrap_or_default();
 
         let loadout_ready: Vec<i64> = week_loadouts
             .iter()
@@ -386,11 +348,6 @@ pub async fn load(conn: &mut SqliteConnection) -> anyhow::Result<Dashboard> {
             })
             .map(|player| player.user_id)
             .collect();
-        let shield_confirmations = week_choices
-            .iter()
-            .filter(|choice| !skipped_contains(&skipped, choice.user_id))
-            .map(|choice| choice_name(choice.season_player_id))
-            .collect::<anyhow::Result<Vec<_>>>()?;
         let race = week
             .race_id
             .and_then(|id| races.iter().find(|race| race.id == id));
@@ -416,7 +373,6 @@ pub async fn load(conn: &mut SqliteConnection) -> anyhow::Result<Dashboard> {
             missing_loadout_user_ids: missing_loadout,
             missing_prediction_user_ids: missing_prediction,
             fully_ready_user_ids: fully_ready,
-            shield_confirmations,
             recap: week.recap.clone(),
             race_id: race.map(|race| race.id),
             race_status: race.map(|race| race.status.clone()),

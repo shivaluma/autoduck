@@ -1,27 +1,25 @@
-# Shield mechanics: research and proposal
+# Shield mechanics: slots, one race of rest, no early result
 
 Asked by the owner on 2026-12-28: a new way for players to use the Season Shield that (1) keeps one race
 from having too many Shields, (2) keeps a player from shielding week after week, and (3) makes sure nobody
 can know the result before the race and use that knowledge.
 
-This is a **proposal plus the hardening already done**. The rule changes (sections 4–6) are not implemented:
-they change who gets a Scar, and five choices in section 9 belong to the owner. The leaks of section 3 that
-could be closed without touching a rule are closed (section 8).
+**Status: built.** The owner fixed the cap at 2 slots per race and left the other choices to the
+implementation (section 9). The rules apply from the first week that is locked after the deploy.
 
 Method: a read of the current code (every statement below has a file reference in section 10), a design
 review by the Codex peer on a neutral brief, and a small season model (section 7).
 
-## 1. Proposed rules, as a player reads them
+## 1. The rules, as a player reads them
 
-> Mỗi tuần có tối đa **K suất Khiên**. Nhiều người đăng ký hơn thì ưu tiên ai dùng Khiên ít hơn trong mùa;
+> Mỗi tuần có tối đa **2 suất Khiên**. Nhiều người đăng ký hơn thì ưu tiên ai dùng Khiên ít hơn trong mùa;
 > bằng nhau thì bốc thăm.
 > Có suất thì mất **1 Khiên** dù về đích ở đâu. Không có suất thì giữ nguyên Khiên.
 > Vừa dùng Khiên xong thì **nghỉ Khiên ở lần đua kế tiếp**.
 
-K is shown on the page, not memorised: a quarter of the ducks racing that week, rounded down, at least 1
-(8–11 ducks: 2; 12–15: 3; 16: 4). Luật rừng does not change.
+Luật rừng does not change.
 
-## 2. How Shields work today
+## 2. How Shields worked before
 
 - **Supply.** Only one source: 2 Scars are forged into 1 Shield at resolve. A season starts with 0. There
   is no limit on how many a player holds.
@@ -49,12 +47,12 @@ The holes are around that path:
 | # | Who | How | Status |
 |---|---|---|---|
 | L1 | host | `lock`, `unlock`, `set-chaos` and `open-week` returned the raw race seed in their responses. Lock, read the seed, `unlock` (the seed was kept), change a Shield, lock again | **closed** (section 8) |
-| L2 | host | with the seed known, change the Chaos card while the week is locked until the simulated losers suit (the card changes the finish order, not only the loser rule) | closed for a host using the admin UI or API by L1; the card is still editable while locked (section 5) |
-| L3 | everyone | an official race that fails after it started has published its seed; the week went back to `locked` on the same seed, and an `unlock` reopened Shields on a result anyone can compute | **closed for players** (section 8): `unlock` now throws the seed away. A host can still start the locked week again on the published seed; `reseed-week` is the remedy and section 5 point 3 the fix |
+| L2 | host | with the seed known, change the Chaos card while the week is locked until the simulated losers suit (the card changes the finish order, not only the loser rule) | **closed**: there is no race seed before the start, and the card changes only while the week is open |
+| L3 | everyone | an official race that fails after it started has published its seed; the week went back to `locked` on the same seed | **closed**: every start draws its own seed |
 | L4 | everyone | a TEST race run while the week is open applied the real Shield choices and published them (`usedShield` per duck, pass-downs): one test race showed who had shielded, while everyone could still react | **closed** (section 8) |
-| L5 | host | the admin dashboard lists every player's personal link, so the host can act as any player | open: owner decision (section 9) |
-| L6 | host | "Đua lại" voids a resolved race and re-rolls it, any number of times. No preview is needed to shop for an outcome | open: owner decision (section 9); every void is recorded as a `RACE_VOIDED` event |
-| L7 | host | a race that finished but whose Season step failed can be dropped and the week reopened (found by reading the failure path in the review; not reproduced) | open: fix belongs with section 5 |
+| L5 | host | the admin dashboard lists every player's personal link, so the host can act as any player | accepted (section 9): handing out the links is the host's job. The dashboard no longer says who asked for a Shield |
+| L6 | host | "Đua lại" voids a resolved race and runs it again, any number of times. No preview is needed to shop for an outcome | accepted (section 9): every void is public (`RACE_VOIDED`, the verdict of the old race) and keeps the same slots, loadouts and card |
+| L7 | host | a race that finished but whose Season step failed on a DB error was dropped and the week reopened | **closed**: the step is tried again, then the race waits in `FINISHED` for the next boot, which resolves the stored result |
 
 Out of scope by design: somebody with access to the server or its database. No seed scheme protects a game
 from its own operator; the seed commitment only shows that the config did not change after the start.
@@ -64,76 +62,74 @@ was considered and **rejected as disproportionate**: the same server would produ
 state that has to survive failures and re-races. What matters here is *when* the seed exists and *who* can
 read it.
 
-## 4. The proposed mechanism
+## 4. The mechanism
+
+Code: `crates/server/src/season3/shield_slots.rs`.
 
 ### 4.1 Slots ("suất Khiên")
 
-- `N` = official ducks racing that week (not skipped, not ghosts). `K = max(1, floor(N / 4))`.
-- A player **requests** a Shield while the week is open (same button as today, new wording: "Đăng ký dùng
-  Khiên"). A request costs nothing and can be withdrawn until the lock.
-- At lock the requests of eligible players (hold at least one Shield, not on cooldown, racing) are ordered
-  by: fewest Shields burned this season; then a draw from the week's lock seed. The first `K` get a slot.
+- A player **requests** a Shield while the week is open. A request costs nothing and can be withdrawn until
+  the lock. It is a `SeasonShieldChoice` row, as before.
+- When the week is locked, the requests of eligible players (hold at least one Shield, not resting, racing,
+  not the ghost) are ordered by: fewest Shields used this season (`shieldsUsed`), then a draw from the
+  week's seed. The first **2** get a slot.
 - A slot burns 1 Shield at resolve, wherever the owner finished. A request without a slot burns nothing and
-  starts no cooldown.
+  starts no rest.
 - Never by time of request: the people this game is built for are offline most of the week.
 
-Why a quarter: with 8 ducks and 2 shielded, an unshielded duck's chance of a Scar rises from 25 % to 33 %.
-With 3 shielded it would be 40 %, with 4 it is a coin flip. At 10 ducks, 2 slots move it from 20 % to 25 %.
+Why 2: with 8 ducks and 2 shielded, an unshielded duck's chance of a Scar rises from 25 % to 33 %. With 3
+shielded it would be 40 %, with 4 it is a coin flip. At 10 ducks, 2 slots move it from 20 % to 25 %.
 
-### 4.2 Cooldown
+### 4.2 One race of rest
 
-A player whose Shield was burned in **the previous official race they took part in** cannot request one this
-week. One race, not one calendar week: skipping a week does not clear it. A new season clears it. A denied
+A player who used a Shield in **the last official race they took part in** this season cannot request one.
+One race, not one calendar week: sitting a week out does not end the rest. A new season does. A denied
 request, a TEST race, a failed race and a voided race never start one.
 
 ### 4.3 What does not change
 
 Luật rừng; "always burned once it took effect"; 2 Scars → 1 Shield; no cap on holdings; Shields never enter
-the engine (they are applied after the race, on the raw standings).
+the engine (they are applied after the race, on the raw standings), so `ENGINE_BUILD_ID` is untouched.
 
-### 4.4 Player page states
+### 4.4 Player page (`currentWeek.shieldState`)
 
 | State | Copy |
 |---|---|
-| can request | Đăng ký dùng Khiên |
-| requested, week open | Đã đăng ký · Huỷ được cho tới khi khoá tuần |
-| slot granted (after lock) | 🛡️ Tuần này bạn có Khiên |
-| no slot (after lock) | Hết suất · Bạn vẫn giữ nguyên Khiên |
-| cooldown | Khiên đang nghỉ · Dùng lại được sau lần đua này |
-| no Shield | Bạn chưa có Khiên |
-
-Today the button says "ĐÃ BẬT" as soon as it is clicked; with slots that would be a promise the game cannot
-keep.
+| `available` | button "Đăng ký dùng Khiên" |
+| `requested` (week open) | "Đã đăng ký · Huỷ" |
+| `granted` (after the lock) | "Bạn có suất Khiên" |
+| `denied` (after the lock) | "Hết suất Khiên": the Shield is kept |
+| `resting` | "Khiên đang nghỉ" |
+| `none` | "Bạn chưa có Khiên" |
 
 ### 4.5 Secrecy and reveal
 
-Nobody sees names or counts of requests before the race is running: not the players, and not the host's
-dashboard. The granted Shields are revealed on the race screen when the race starts ("Tuần này có 2 Khiên:
-…"), which is also a good beat for the show. A player who was denied a slot learns that demand exceeded K;
-that much cannot be hidden.
+Before the race runs, a player sees only their own state, and nobody, the host's dashboard included, gets
+names or a count. `GET /api/races/:id` hides `usedShield` until `RACING`; then the race page shows "Có Khiên:
+…" above the river. A player who was denied learns that demand exceeded 2; that much cannot be hidden.
 
-## 5. What the server has to guarantee (the part that carries goal 3)
+## 5. What the server guarantees (the part that carries goal 3)
 
-1. **The outcome seed is drawn inside the start transaction** and stored on the race, nowhere else. The
-   seed kept on the week from the lock is used only for what is shown at lock (automatic loadouts, the slot
-   draw). The start must then read the loadouts stored at lock instead of deriving them again.
-2. **Lock is final for everything that matters.** After the lock: no card change, no roster change, no
-   Shield change. If a real mistake must be fixed, unlocking throws away the lock seed, so everything drawn
-   from it is drawn again.
-3. **A failed start gets a new seed; a finished race is never re-run.** Before `FINISHED`: same frozen
-   preparation, fresh outcome seed. After `FINISHED`: only the Season step is retried, from the stored
-   result.
-4. **TEST races carry no real Shield data.**
-5. **No seed in any response before the race is running**, admin included.
-6. **A re-race keeps the original preparation**: same slots, same loadouts, same card; only the outcome seed
-   is new. It is refused once a later week has opened.
+1. **The race seed is drawn inside the start transaction** and stored on the race, nowhere else. Until then
+   the result does not exist, so nobody can know it.
+2. **The week's seed decides only the preparation** (automatic loadouts, the slot draw). It is drawn at the
+   first lock and kept for the life of the week, through `unlock`, a failed race and "Đua lại". So locking
+   again cannot be used to draw the slots again; the proposal threw it away at `unlock`, which would have
+   let a host repeat the draw.
+3. **After the lock nothing that matters changes**: no card, no roster, no Shield. A real mistake is fixed
+   by `unlock`, which reopens everything for everybody.
+4. **A failed start gets a new race seed on the same preparation; a stored result is never re-run.** The
+   Season step is retried on DB errors and then left to crash recovery. One exception: a result the Season
+   rules refuse for good marks the race failed, otherwise its week would be stuck. The preflight at the
+   start exists to rule that out.
+5. **TEST races carry no Shield data.**
+6. **No seed in any response before the race is running**, admin included.
+7. **"Đua lại" keeps the preparation**: same slots, loadouts and card, new race seed.
 
-Without a schema change (the database is in compat mode) this works with what exists: the request is the
-`SeasonShieldChoice` row; between lock and start the slots are a pure function of frozen inputs (roster,
-requests, balances, season use counts, lock seed), computed the same way for the player page and for the
-start; at the start they are written to `RaceParticipant.usedShield`, which resolve then reads instead of
-the requests; the reason for each denial can go in the `CHAOS_RESOLVED` metadata next to `shieldPassDowns`.
-The existing undo of a re-race (one boolean, one Shield) keeps working because the cost stays exactly 1.
+No schema change: the slots between lock and start are a function of rows that cannot change while the week
+is locked, computed the same way for the player page and for the start. The start writes them to
+`RaceParticipant.usedShield`, which resolve reads. The undo of a re-race keeps working because the cost is
+still exactly one Shield.
 
 ## 6. Alternatives considered
 
@@ -183,10 +179,10 @@ What it shows:
 - Today, under any habit, 5–11 % of Scars already land on a duck that did not finish in the bottom two.
   Slots keep that share from growing in a crowded week; they do not remove it, because that is Luật rừng.
 
-## 8. Done now (rule-neutral hardening)
+## 8. The first step: rule-neutral hardening
 
-Three changes in `crates/server`, none of which changes a rule, the schema or a stored result. Committed
-locally on 2026-12-28, not deployed.
+Commit `b9ed037`, before the rules were built. Superseded since: the third row (the week's seed is now kept,
+section 5 point 2), and `reseed-week`, which is gone because every start draws its own seed.
 
 | Change | Where | Test |
 |---|---|---|
@@ -215,43 +211,37 @@ It found the allowlist, the TEST-race gate on both paths, the relock/start loado
 re-race, the TS-oracle fixtures and rollback compatibility (existing nullable columns, same JSON shape) in
 order.
 
-Left as they are, on purpose:
+## 9. Decisions
 
-- A week that stays `locked` after a race failed can be started again on the same, now public, seed without
-  an `unlock`. Players cannot change anything while it is locked; the host can (L2). `reseed-week` exists
-  for this case.
-- The admin dashboard still lists who switched a Shield on, and every player's personal link (L5).
+The owner fixed the first one and delegated the rest (2026-12-28).
 
-## 9. Decisions for the owner
+| # | Question | Decision | Why |
+|---|---|---|---|
+| 1 | How many slots | **2, fixed** | Owner's choice. Easier to remember than a quarter of the lobby, and the same number at 8–11 ducks |
+| 2 | Is the lock final | Yes for the card, the roster and Shields. `unlock` stays, and the draw survives it | The host needs a way out of a real mistake. Keeping the week's seed takes away the reason to abuse it |
+| 3 | The host's powers | Personal links stay; who asked for a Shield is hidden; "Đua lại" stays, on the same preparation | Handing out links is how players get in. A re-race is public and can no longer change who is shielded. A second person holding the admin secret would lengthen a workflow that has to be short |
+| 4 | Leftover Shields at season end | Lost, as before, and the rules page now says so | A new season starts everybody at zero, Quack Points included, so a conversion at the end would buy nothing |
+| 5 | When to switch | The first week locked after the deploy, not a new season | On 2026-12-28 the season has 4 weeks left and 4 Shields in the pond (2, 1 and 1). Two slots a week and one race of rest still let every one of them be used, so nobody loses anything, and a season switch would be code to write now and delete later |
 
-1. **K.** A quarter of the lobby (proposal), or a fixed 2?
-2. **Is the lock final?** The proposal needs "after the lock nothing that matters changes". If the host
-   wants to keep a free `unlock`, slots must be drawn at the start instead and players learn on the race
-   screen whether their Shield counted.
-3. **The host's powers.** Should the dashboard keep every player's personal link (L5), and should "Đua lại"
-   stay a one-click action (L6)? If the host also races, both are a way around every rule above. Options:
-   keep as is and say the host is the trusted referee; or a second person holds the admin secret.
-4. **Leftover Shields at season end.** Lost (today), or converted (for example into Quack Points) so that
-   a denied slot late in the season is not a pure loss?
-5. **When to switch.** Mid-season changes to who gets a Scar are a bigger thing than new river events. The
-   natural moment is the first week of a season.
+## 10. Tests
 
-## 10. Code references
+| What | Test |
+|---|---|
+| cap, fewest uses first, equal odds on a tie, request order irrelevant | `season3/shield_slots.rs` unit tests |
+| slots with season use 2, 0, 0; denied keeps the Shield and does not rest; rest survives a skipped week; a request that slipped in while resting gets no slot; nothing shown in COUNTDOWN; card locked | `tests/live.rs` `shield_slots_over_three_weeks` |
+| three starts after failures and an `unlock`: same slots, same loadouts, three different race seeds | `tests/live.rs` `a_new_start_keeps_the_preparation_and_draws_a_new_seed` |
+| DB error after the finish: the race waits, start and unlock are refused, recovery resolves the same ranks | `tests/live.rs` `a_db_error_after_the_finish_keeps_the_result` |
+| re-race restores the balances and keeps the slots | `tests/live.rs` `rerace_week_voids_the_race_and_restores_the_season` |
+| TEST races show no Shield | `tests/live.rs` `test_races_never_see_shield_choices` |
 
-Current behaviour (paths under `crates/server/src`): Shield request and its checks `routes/season3.rs`
-(475–542, 622–635), `season3/player.rs` (633–675); burn and use `season3/resolution.rs` (327–329, 563–581);
-Luật rừng `season3/resolve.rs` (263–302) and the forge (315–328); seed at lock `season3/admin/actions.rs`
-(945–957), reused at start `live/start.rs` (134–138, auto loadouts 149–165); unlock (964–987), set-chaos
-(551–558), skip (800–876); TEST race reading the week's choices `live/resolve.rs` (150–159, 299–328,
-449–461); what a race exposes and when `routes/races/detail.rs` (299–305, 333–337, 366) and
-`live/session.rs` (186–197, 249–279); failure and recovery `live/race.rs` (283–303), `boot/recovery.rs`
-(92–159); re-race `season3/admin/rerace.rs` (56–85, 229–259, 342–403, 524–550); the dashboard's personal
-links and Shield names `season3/admin/dashboard.rs` (330–333, 389–393). Engine: the WASM build exports the
-full simulation (`crates/race-wasm/src/engine.rs`).
+The Codex peer reviewed this change too (static read). Four of its five findings were fixed: a later week
+could be locked while an earlier one was being re-raced, so its slots were drawn on balances about to change
+(`lock` now waits for the earlier week); a request could not be withdrawn once a re-race had taken its Shield
+back; the player page mixed two database states when a race resolved in between; and the re-race test had
+only one request for two slots. The fifth, a race the old build leaves in `FINISHED`, is a release step
+(`13-release-readiness.md` §3) because the new build cannot tell such a race apart.
 
-Suggested acceptance tests for the rule work (from the review; none written yet): the engine loadouts at
-start equal what the lock showed; two simultaneous starts produce one race; three requests with season use
-0, 0, 2 give the slots to the two zeros; request order and repeated toggling never change the slots; a
-skipped week does not clear a cooldown; a denied request starts none; a crash while racing keeps the slots
-and draws a new seed; a failure after `FINISHED` resolves the stored result and never a fresh race; a
-re-race restores balances and keeps the same slots; nothing about Shields is visible before the race runs.
+Its second pass on the fixes found three gaps, all closed with tests: `start-race` now makes the same check as
+`lock` (a week an older build locked would have slipped past), `lock` without a `weekId` takes the earliest
+open week, and a request stays withdrawable when a re-race starts a rest. That last round was checked by the
+test suite, not by another peer pass.

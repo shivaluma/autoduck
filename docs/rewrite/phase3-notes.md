@@ -441,7 +441,8 @@ Deliberate differences:
 
 - Every action runs in one `BEGIN IMMEDIATE` transaction, reads included (TS reads outside its
   transactions). Not observable for serial requests.
-- **`reseed-week`** (new): `weekId` required; 404 for an unknown week; 409 unless the week belongs
+- **`reseed-week`** (new; **removed 2026-12-28**: every start draws its own race seed, see
+  `docs/2027/16-shield-mechanics.md` §5): `weekId` required; 404 for an unknown week; 409 unless the week belongs
   to the active season, is `locked` with `raceId` NULL and `resolvedAt` NULL, and the latest
   official (`isTest = 0`) race whose `raceSeed` equals the week's seed is `failed` **before it
   finished**: engine state `CREATED`…`RACING` and no `CHAOS_RESOLVED` event (a separate 409

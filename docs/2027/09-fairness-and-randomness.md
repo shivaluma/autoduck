@@ -27,8 +27,8 @@ into decoration, A because it cannot be replayed or audited.
 
 What makes B checkable in this codebase:
 
-- The official seed is drawn when the week is locked. At the start the server writes the resolved config
-  (seed included) and `seedCommit = sha256(config)` in one transaction before the countdown; the race runs
+- The official seed is drawn by the start itself: before that the result does not exist. In the same
+  transaction the server writes the resolved config (seed included) and `seedCommit = sha256(config)`, before the countdown; the race runs
   from that row, and seed and config become public only once the race is running. A refresh, a second tab or a lost connection cannot
   produce another result: the browser only predicts or plays what the server runs.
 - The result digest, the event stream and a replay track are stored at resolve. Old races are replayed from
@@ -183,13 +183,13 @@ At 8 ducks the race lasts 57.1 s at the median (55.2–63.2 s).
 | Offline players are not penalised | no input is read during a race; a player who never opens the site gets the automatic loadout |
 | No reaction advantage | nothing a viewer does reaches the engine; the view never feeds back (review criterion B) |
 | Events do not know who a duck is | picks are draws from the seed over the seeded duck order or over current ranks |
-| A retry cannot re-roll | a refresh, a second click or a lost connection changes nothing: one start claims the week and the race runs from its stored config. What the host can still do on purpose (unlock, change the card while locked, "Đua lại"), and the fact that the official seed exists from the lock on, are examined in `16-shield-mechanics.md` |
-| A result is recorded once | the race runs on the server from its stored config and resolve writes in one transaction; an interrupted race is handled by crash recovery at boot, not by a new seed |
+| A retry cannot re-roll | a refresh, a second click or a lost connection changes nothing: one start claims the week and the race runs from its stored config. What the host can still do on purpose ("Đua lại") is public and examined in `16-shield-mechanics.md` |
+| A result is recorded once | the race runs on the server from its stored config and resolve writes in one transaction; a race interrupted after the finish is resolved from its stored result at boot; one interrupted before the finish is marked failed and the next start is a new race |
 | Invalid rosters fail before the start | `start-race` refuses fewer than 2 or more than 16 active ducks and a card that cannot resolve (409) |
 
 Known limits, not changed by this work:
 
-- Whoever operates the server could in principle read a seed before the race. The commit shows that the
+- Whoever operates the server could in principle choose a seed. The commit shows that the
   config was not changed after the countdown started; it does not prove how the seed was chosen.
 - Loadouts are not equally strong (`balance mixed`: ATTACK builds win 14.0 % against 12.5 % expected in a
   mixed lobby). That is a balance question with its own process, not a slot bias.

@@ -15,7 +15,7 @@ export const QUICK_START_STEPS = [
     step: '02',
     icon: '🎒',
     title: 'Chuẩn Bị Ra Trận',
-    body: 'Chọn 2 món Loadout (tổng 3 Credits), quyết định có bật Khiên cứu mạng hay không, và gửi 1 dự đoán bí mật.',
+    body: 'Chọn 2 món Loadout (tổng 3 Credits), đăng ký dùng Khiên nếu muốn, và gửi 1 dự đoán bí mật.',
   },
   {
     step: '03',
@@ -95,7 +95,7 @@ export const SCAR_SHIELD_RULES = [
     icon: '🩹',
     title: 'Sẹo (Scar) — Dấu ấn thất bại',
     points: [
-      'Mỗi lần bạn rơi vào nhóm thua của lá bài Chaos tuần đó (mà không bật Khiên), bạn nhận +1 Sẹo.',
+      'Mỗi lần bạn rơi vào nhóm thua của lá bài Chaos tuần đó (mà không có suất Khiên), bạn nhận +1 Sẹo.',
       'Sẹo là lời nhắc nhở cho lần "lên dĩa", nhưng cứ yên tâm — nỗi đau sẽ hóa thành sức mạnh bảo vệ!',
     ],
   },
@@ -104,10 +104,13 @@ export const SCAR_SHIELD_RULES = [
     title: 'Khiên (Shield) — Lá chắn cứu mạng',
     points: [
       'Cứ tích lũy đủ 2 Sẹo, hệ thống sẽ tự động rèn thành 1 Khiên bảo vệ cho bạn.',
-      'Cách dùng: Trước khi race diễn ra (ở bước Chuẩn Bị), bạn tick chọn kích hoạt Khiên.',
-      'Cơ chế tiêu hao: Khi đã chọn dùng, Khiên LUÔN TIÊU HAO (-1 Khiên) sau race đó, bất kể bạn về đích ở vị trí nào.',
+      'Cách dùng: bấm đăng ký ở bước Chuẩn Bị. Mỗi tuần có tối đa 2 suất Khiên, chia lúc khoá tuần. Đăng ký sớm hay muộn đều như nhau.',
+      'Quá 2 người đăng ký: ưu tiên ai dùng Khiên ít hơn trong mùa, bằng nhau thì bốc thăm. Không có suất thì giữ nguyên Khiên.',
+      'Khiên nghỉ 1 lần đua: vừa dùng xong thì lần đua kế tiếp bạn tham gia không dùng Khiên được. Tuần bạn nghỉ đua không tính.',
+      'Cơ chế tiêu hao: Có suất thì Khiên LUÔN TIÊU HAO (-1 Khiên) sau race đó, bất kể bạn về đích ở vị trí nào.',
       'Cơ chế bảo vệ: Nếu tuần đó bạn rơi vào nhóm thua của Chaos, Khiên sẽ đỡ trọn vẹn và bạn KHÔNG bị nhận Sẹo (+0 Sẹo).',
-      'Luật rừng (như Season 1 & 2): Sẹo bạn né được sẽ chuyển sang chú vịt kế tiếp KHÔNG bật Khiên (tính từ cuối bảng lên; lá REVERSE thì từ đầu bảng xuống). Không còn ai để nhận thì Sẹo đó được bỏ qua.',
+      'Luật rừng (như Season 1 & 2): Sẹo bạn né được sẽ chuyển sang chú vịt kế tiếp KHÔNG có suất Khiên (tính từ cuối bảng lên; lá REVERSE thì từ đầu bảng xuống). Không còn ai để nhận thì Sẹo đó được bỏ qua.',
+      'Ai có suất Khiên chỉ công bố khi vịt đã xuất phát. Khiên chưa dùng hết sẽ mất khi mùa kết thúc.',
     ],
   },
 ] as const
@@ -461,11 +464,11 @@ export const FAQ_ITEMS = [
   },
   {
     q: 'Khiên (Shield) có cứu tôi nếu tôi về nhất ở tuần bài Reverse (Đảo ngược) không?',
-    a: 'CÓ! Miễn là bạn có bật Khiên trước race và rơi vào danh sách thua của lá bài Chaos tuần đó (ở tuần Reverse là Top 2), Khiên sẽ kích hoạt bảo vệ và bạn hoàn toàn không bị nhận Sẹo.',
+    a: 'CÓ! Miễn là bạn có suất Khiên tuần đó và rơi vào danh sách thua của lá bài Chaos tuần đó (ở tuần Reverse là Top 2), Khiên sẽ kích hoạt bảo vệ và bạn hoàn toàn không bị nhận Sẹo.',
   },
   {
-    q: 'Nếu tôi bật Khiên nhưng tuần đó tôi bơi an toàn không bị thua, Khiên có mất không?',
-    a: 'CÓ! Khiên là vật phẩm tiêu hao 1 lần — khi bạn đã chọn sử dụng cho race tuần đó, Khiên sẽ được tiêu hao (-1) sau trận đấu, bất kể bạn có gặp nguy hiểm hay không.',
+    q: 'Nếu tôi có suất Khiên nhưng tuần đó tôi bơi an toàn không bị thua, Khiên có mất không?',
+    a: 'CÓ! Khiên là vật phẩm tiêu hao 1 lần — khi đã có suất cho race tuần đó, Khiên sẽ được tiêu hao (-1) sau trận đấu, bất kể bạn có gặp nguy hiểm hay không. Đăng ký mà không có suất thì không mất gì.',
   },
   {
     q: 'Tôi không online lúc race diễn ra thì vịt có thi đấu và dùng item được không?',

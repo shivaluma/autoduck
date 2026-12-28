@@ -636,9 +636,6 @@ async fn panicking_sim_fails_the_race_and_the_server_stays_up() {
         0
     );
     assert_eq!(get(&f, "/api/health").await.0, StatusCode::OK);
-    // The week can be re-seeded (the race failed before it finished) and raced again.
-    let (status, reseeded) = admin(&f, json!({ "action": "reseed-week", "weekId": week_id })).await;
-    assert_eq!(status, StatusCode::OK, "{reseeded}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -792,7 +789,8 @@ async fn run_official(f: &Fixture, week_id: i64) -> i64 {
 }
 
 /// "Đua lại": a resolved official race is voided, every Season effect it had is taken back, the
-/// week is locked again on a new seed, and the re-race resolves normally.
+/// week is locked again as it was prepared, and the re-race (new race seed, same Shield slots)
+/// resolves normally.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn rerace_week_voids_the_race_and_restores_the_season() {
     let f = fixture(options()).await;
@@ -800,14 +798,16 @@ async fn rerace_week_voids_the_race_and_restores_the_season() {
     assert_eq!(status, StatusCode::CREATED, "{created}");
     let week_id = created["weekId"].as_i64().unwrap();
 
-    // Before the race: Bình holds a Scar and a Shield (and uses it), An is King, two predictions.
+    // Before the race: Bình holds a Scar, everybody a Shield and a request (three for two slots),
+    // An is King, two predictions.
     let mut conn = f.db.begin_write().await.unwrap();
     for sql in [
-        r#"UPDATE "SeasonPlayer" SET "scars" = 1, "shields" = 1 WHERE "userId" = 2"#.to_owned(),
+        r#"UPDATE "SeasonPlayer" SET "shields" = 1 WHERE "userId" <= 3"#.to_owned(),
+        r#"UPDATE "SeasonPlayer" SET "scars" = 1 WHERE "userId" = 2"#.to_owned(),
         r#"UPDATE "SeasonPlayer" SET "isKing" = 1, "kingStreak" = 1 WHERE "userId" = 1"#.to_owned(),
         format!(
             r#"INSERT INTO "SeasonShieldChoice" ("weekId", "seasonPlayerId", "userId", "confirmedAt")
-               SELECT {week_id}, "id", "userId", 0 FROM "SeasonPlayer" WHERE "userId" = 2"#
+               SELECT {week_id}, "id", "userId", 0 FROM "SeasonPlayer" WHERE "userId" <= 3"#
         ),
         format!(
             r#"INSERT INTO "SeasonPrediction" ("weekId", "predictorPlayerId", "predictorUserId", "targetUserId", "createdAt")
@@ -835,6 +835,12 @@ async fn rerace_week_voids_the_race_and_restores_the_season() {
         before,
         "the race changed the season"
     );
+    let slots = shield_slots(&f, race_id).await;
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    // The next week is already open when the host re-races this one.
+    let (status, opened) = admin(&f, json!({ "action": "open-week", "chaosType": "NORMAL" })).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let next_week = opened["week"]["id"].as_i64().unwrap();
 
     // An unknown week is refused.
     let (status, refused) = admin(&f, json!({ "action": "rerace-week", "weekId": 999 })).await;
@@ -842,7 +848,7 @@ async fn rerace_week_voids_the_race_and_restores_the_season() {
 
     let (status, reraced) = admin(&f, json!({ "action": "rerace-week", "weekId": week_id })).await;
     assert_eq!(status, StatusCode::OK, "{reraced}");
-    // D17: neither answer carries a seed (the old one or the new one).
+    // D17: neither answer carries a seed.
     common::assert_no_seed_keys("lock", &locked);
     common::assert_no_seed_keys("rerace-week", &reraced);
     assert!(!reraced.to_string().contains(&seed_before), "{reraced}");
@@ -853,26 +859,19 @@ async fn rerace_week_voids_the_race_and_restores_the_season() {
         before,
         "every Season effect taken back"
     );
-    let (week_status, week_race, recap, seed_after, previous): (
-        String,
-        Option<i64>,
-        Option<String>,
-        String,
-        String,
-    ) = sqlx::query_as(
-        r#"SELECT "status", "raceId", "recap", "raceSeed", "previousRaceSeeds" FROM "SeasonWeek" WHERE "id" = ?"#,
-    )
-    .bind(week_id)
-    .fetch_one(&f.db.reader)
-    .await
-    .unwrap();
+    let (week_status, week_race, recap, seed_after): (String, Option<i64>, Option<String>, String) =
+        sqlx::query_as(
+            r#"SELECT "status", "raceId", "recap", "raceSeed" FROM "SeasonWeek" WHERE "id" = ?"#,
+        )
+        .bind(week_id)
+        .fetch_one(&f.db.reader)
+        .await
+        .unwrap();
     assert_eq!(
         (week_status.as_str(), week_race, recap),
         ("locked", None, None)
     );
-    assert_ne!(seed_after, seed_before);
-    assert!(!reraced.to_string().contains(&seed_after), "{reraced}");
-    assert_eq!(previous, serde_json::to_string(&[&seed_before]).unwrap());
+    assert_eq!(seed_after, seed_before, "the preparation stays");
     assert_eq!(
         scalar::<i64>(
             &f,
@@ -917,9 +916,45 @@ async fn rerace_week_voids_the_race_and_restores_the_season() {
     let (status, again) = admin(&f, json!({ "action": "rerace-week", "weekId": week_id })).await;
     assert_eq!(status, StatusCode::CONFLICT, "{again}");
 
+    // The next week cannot give out slots on balances that are about to change.
+    let lock_next = json!({ "action": "lock", "weekId": next_week });
+    let (status, refused) = admin(&f, lock_next.clone()).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    // Nor start, had an older build locked it already.
+    exec(
+        &f,
+        &format!(
+            r#"UPDATE "SeasonWeek" SET "status" = 'locked', "raceSeed" = 'x' WHERE "id" = {next_week}"#
+        ),
+    )
+    .await;
+    let (status, refused) = admin(
+        &f,
+        json!({ "action": "start-race", "weekId": next_week, "allowOffSchedule": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    exec(
+        &f,
+        &format!(
+            r#"UPDATE "SeasonWeek" SET "status" = 'open', "raceSeed" = NULL WHERE "id" = {next_week}"#
+        ),
+    )
+    .await;
+    // Two open weeks: `lock` without a week takes the earlier one.
+    for action in ["unlock", "lock"] {
+        let (status, answer) = admin(&f, json!({ "action": action })).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+        assert_eq!(answer["week"]["id"], week_id, "{action}");
+    }
+
     // The re-race runs and resolves on the restored season.
     let rerun = run_official(&f, week_id).await;
     assert_ne!(rerun, race_id);
+    assert_ne!(race_seed(&f, rerun).await, race_seed(&f, race_id).await);
+    assert_eq!(shield_slots(&f, rerun).await, slots);
+    let (status, locked) = admin(&f, lock_next).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
     assert_eq!(
         scalar::<i64>(&f, r#"SELECT SUM("raceCount") FROM "SeasonPlayer""#).await,
         3
@@ -955,6 +990,30 @@ async fn participant_flags(f: &Fixture, race_id: i64) -> Vec<(i64, bool, bool)> 
     .fetch_all(&f.db.reader)
     .await
     .unwrap()
+}
+
+/// The users with a Shield slot in a race, in user order.
+async fn shield_slots(f: &Fixture, race_id: i64) -> Vec<i64> {
+    participant_flags(f, race_id)
+        .await
+        .into_iter()
+        .filter_map(|(user_id, used_shield, _)| used_shield.then_some(user_id))
+        .collect()
+}
+
+async fn race_seed(f: &Fixture, race_id: i64) -> String {
+    scalar(
+        f,
+        &format!(r#"SELECT "raceSeed" FROM "Race" WHERE "id" = {race_id}"#),
+    )
+    .await
+}
+
+async fn exec(f: &Fixture, sql: &str) {
+    sqlx::query(sqlx::AssertSqlSafe(sql.to_owned()))
+        .execute(&f.db.writer)
+        .await
+        .unwrap();
 }
 
 /// The `CHAOS_RESOLVED` metadata of a race.
@@ -1156,29 +1215,189 @@ async fn test_races_never_see_shield_choices() {
     }
 }
 
-/// A race that fails while RACING has already shown its seed (race detail and SSE reveal it
-/// from RACING on) and leaves the week `locked` on it. `unlock` then drops that seed, so prep
-/// does not re-open on an outcome everybody can compute; the next `lock` draws a new seed and
-/// `start-race` runs on it, with the auto loadouts stored at that lock.
+/// The magic-link token of a player.
+async fn token(f: &Fixture, user_id: i64) -> String {
+    scalar(
+        f,
+        &format!(r#"SELECT "accessToken" FROM "SeasonPlayer" WHERE "userId" = {user_id}"#),
+    )
+    .await
+}
+
+async fn request_shield(f: &Fixture, user_id: i64) -> (StatusCode, Value) {
+    let token = token(f, user_id).await;
+    player_action(f, json!({ "token": token, "action": "shield" })).await
+}
+
+/// `currentWeek.shieldState` on the player's own page.
+async fn shield_state(f: &Fixture, user_id: i64) -> Value {
+    let token = token(f, user_id).await;
+    let (status, page) = get(f, &format!("/api/season3?token={token}")).await;
+    assert_eq!(status, StatusCode::OK);
+    page["currentWeek"]["shieldState"].clone()
+}
+
+/// At most two Shields per race, fewest uses first; whoever used one rests for the next race
+/// they take part in; a denied request costs nothing; nobody sees the slots before RACING.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn unlock_after_a_failed_race_drops_the_public_seed() {
+async fn shield_slots_over_three_weeks() {
+    let f = fixture(LiveOptions {
+        countdown: Duration::from_secs(2),
+        ..options()
+    })
+    .await;
+    let (status, created) = admin(&f, json!({ "action": "create-season" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let week_1 = created["weekId"].as_i64().unwrap();
+    exec(
+        &f,
+        r#"UPDATE "SeasonPlayer" SET "shields" = 3, "shieldsUsed" = CASE "userId" WHEN 1 THEN 2 ELSE 0 END WHERE "userId" <= 3"#,
+    )
+    .await;
+    let uses = async |f: &Fixture| -> Vec<(i64, i64)> {
+        shield_balances(f)
+            .await
+            .into_iter()
+            .map(|(user_id, _, shields_used, _)| (user_id, shields_used))
+            .collect()
+    };
+
+    // Week 1: An has used two already, so An is the one left out.
+    for user_id in [1, 2, 3] {
+        assert_eq!(shield_state(&f, user_id).await, "available");
+        assert_eq!(request_shield(&f, user_id).await.0, StatusCode::OK);
+        assert_eq!(shield_state(&f, user_id).await, "requested");
+    }
+    let (_, dashboard) = send(
+        &f,
+        Request::get(ADMIN)
+            .header("x-race-secret", SECRET)
+            .body(Body::empty())
+            .unwrap(),
+    )
+    .await;
+    // The host races too: the dashboard says nothing about requests.
+    let week = dashboard["weeks"][0].as_object().unwrap();
+    assert!(
+        !week.keys().any(|key| key.to_lowercase().contains("shield")),
+        "{week:?}"
+    );
+    let (status, locked) = admin(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    for (user_id, state) in [(1, "denied"), (2, "granted"), (3, "granted")] {
+        assert_eq!(shield_state(&f, user_id).await, state, "user {user_id}");
+    }
+    // The card cannot change once the slots are out.
+    let (status, refused) = admin(&f, json!({ "action": "set-chaos", "weekId": week_1 })).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+
+    let (status, started) = admin(
+        &f,
+        json!({ "action": "start-race", "weekId": week_1, "allowOffSchedule": true }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let race_1 = started["raceId"].as_i64().unwrap();
+    // COUNTDOWN: the slots are stored but not shown.
+    let (_, detail) = get(&f, &format!("/api/races/{race_1}")).await;
+    assert_eq!(
+        detail["engine"]["config"],
+        Value::Null,
+        "still in countdown"
+    );
+    assert_eq!(shield_slots(&f, race_1).await, [2, 3]);
+    // The page lists the ducks in finish order.
+    let shown = |detail: &Value| -> std::collections::BTreeSet<i64> {
+        detail["participants"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|participant| participant["usedShield"] == true)
+            .map(|participant| participant["userId"].as_i64().unwrap())
+            .collect()
+    };
+    assert_eq!(shown(&detail), [].into());
+    wait_for("week 1", async || {
+        scalar::<String>(
+            &f,
+            &format!(r#"SELECT "status" FROM "SeasonWeek" WHERE "id" = {week_1}"#),
+        )
+        .await
+            == "resolved"
+    })
+    .await;
+    let (_, detail) = get(&f, &format!("/api/races/{race_1}")).await;
+    assert_eq!(shown(&detail), [2, 3].into());
+    assert_eq!(uses(&f).await, [(1, 2), (2, 1), (3, 1), (4, 0)]);
+
+    // Week 2: Bình and Cường rest. Bình also sits the week out. An's denied request started no
+    // rest.
+    let (status, opened) = admin(&f, json!({ "action": "open-week", "chaosType": "NORMAL" })).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    let week_2 = opened["week"]["id"].as_i64().unwrap();
+    assert_eq!(shield_state(&f, 2).await, "resting");
+    let (status, refused) = request_shield(&f, 3).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+    assert_eq!(request_shield(&f, 1).await.0, StatusCode::OK);
+    // A request that got into the table some other way still gets no slot.
+    exec(
+        &f,
+        &format!(
+            r#"INSERT INTO "SeasonShieldChoice" ("weekId", "seasonPlayerId", "userId", "confirmedAt")
+               SELECT {week_2}, "id", "userId", 0 FROM "SeasonPlayer" WHERE "userId" = 3"#
+        ),
+    )
+    .await;
+    let (status, skipped) = admin(
+        &f,
+        json!({ "action": "toggle-skip", "weekId": week_2, "userId": 2 }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{skipped}");
+    let (status, locked) = admin(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let race_2 = run_official(&f, week_2).await;
+    assert_eq!(shield_slots(&f, race_2).await, [1]);
+    assert_eq!(uses(&f).await, [(1, 3), (2, 1), (3, 1), (4, 0)]);
+
+    // Week 3: a week off is not a rest, so Bình still waits; Cường raced and is free again.
+    let (status, opened) = admin(&f, json!({ "action": "open-week", "chaosType": "NORMAL" })).await;
+    assert_eq!(status, StatusCode::OK, "{opened}");
+    assert_eq!(shield_state(&f, 1).await, "resting");
+    assert_eq!(shield_state(&f, 2).await, "resting");
+    assert_eq!(shield_state(&f, 3).await, "available");
+}
+
+/// Every start draws its own race seed, so a race that failed after it was shown never comes
+/// back, while the preparation (Shield slots, automatic loadouts) survives the failure and an
+/// unlock: locking again cannot be used to draw the slots again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_new_start_keeps_the_preparation_and_draws_a_new_seed() {
     let f = fixture(LiveOptions {
         panic_at_tick: Some(40),
         ..options()
     })
     .await;
-    let week_id = locked_week(&f).await;
-    let week_seeds = async |f: &Fixture| -> (String, Option<String>, Option<String>) {
+    let (status, created) = admin(&f, json!({ "action": "create-season" })).await;
+    assert_eq!(status, StatusCode::CREATED, "{created}");
+    let week_id = created["weekId"].as_i64().unwrap();
+    exec(
+        &f,
+        r#"UPDATE "SeasonPlayer" SET "shields" = 1 WHERE "userId" <= 3"#,
+    )
+    .await;
+    for user_id in [1, 2, 3] {
+        assert_eq!(request_shield(&f, user_id).await.0, StatusCode::OK);
+    }
+    let stored_loadouts = async |f: &Fixture| -> Vec<(i64, String, String)> {
         sqlx::query_as(
-            r#"SELECT "status", "raceSeed", "previousRaceSeeds" FROM "SeasonWeek" WHERE "id" = ?"#,
+            r#"SELECT "userId", "itemIdsJson", "status" FROM "SeasonLoadout" WHERE "weekId" = ? ORDER BY "userId""#,
         )
         .bind(week_id)
-        .fetch_one(&f.db.reader)
+        .fetch_all(&f.db.reader)
         .await
         .unwrap()
     };
-    let seed_a = week_seeds(&f).await.1.unwrap();
-
     let start = async |f: &Fixture| -> i64 {
         let (status, started) = admin(
             f,
@@ -1193,73 +1412,127 @@ async fn unlock_after_a_failed_race_drops_the_public_seed() {
         wait_for("the failed race", async || f.hub.running() == 0).await;
         race_id
     };
-    let failed = start(&f).await;
-    // The seed is public, and the week is back to `locked` on it.
-    let (_, detail) = get(&f, &format!("/api/races/{failed}")).await;
-    assert_eq!(detail["engine"]["seed"], seed_a.as_str());
-    assert_eq!(
-        week_seeds(&f).await,
-        ("locked".to_owned(), Some(seed_a.clone()), None)
-    );
-
-    let (status, unlocked) = admin(&f, json!({ "action": "unlock" })).await;
-    assert_eq!(status, StatusCode::OK, "{unlocked}");
-    common::assert_no_seed_keys("unlock", &unlocked);
-    assert!(!unlocked.to_string().contains(&seed_a), "{unlocked}");
-    // The seed a race ran with is remembered, as `reseed-week` and `rerace-week` do.
-    assert_eq!(
-        week_seeds(&f).await,
-        (
-            "open".to_owned(),
-            None,
-            Some(serde_json::to_string(&[&seed_a]).unwrap())
-        )
-    );
 
     let (status, locked) = admin(&f, json!({ "action": "lock" })).await;
     assert_eq!(status, StatusCode::OK, "{locked}");
-    common::assert_no_seed_keys("lock", &locked);
-    let seed_b = week_seeds(&f).await.1.unwrap();
-    assert_ne!(seed_b, seed_a);
-    let stored_loadouts = async |f: &Fixture| -> Vec<(i64, String, String)> {
-        sqlx::query_as(
-            r#"SELECT "userId", "itemIdsJson", "status" FROM "SeasonLoadout" WHERE "weekId" = ? ORDER BY "userId""#,
+    let lock_seed: String = scalar(&f, r#"SELECT "raceSeed" FROM "SeasonWeek""#).await;
+    let loadouts = stored_loadouts(&f).await;
+    assert_eq!(loadouts.len(), 4);
+    let first = start(&f).await;
+    let slots = shield_slots(&f, first).await;
+    assert_eq!(slots.len(), 2, "{slots:?}");
+    // A failed race spends nothing and starts no rest.
+    assert!(
+        shield_balances(&f)
+            .await
+            .iter()
+            .all(|(_, _, used, _)| *used == 0)
+    );
+    assert_ne!(shield_state(&f, slots[0]).await, "resting");
+    let second = start(&f).await;
+
+    let (status, unlocked) = admin(&f, json!({ "action": "unlock" })).await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    assert_eq!(stored_loadouts(&f).await, []);
+    let (status, locked) = admin(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let third = start(&f).await;
+
+    let mut seeds = std::collections::BTreeSet::from([lock_seed]);
+    for race_id in [first, second, third] {
+        assert_eq!(shield_slots(&f, race_id).await, slots, "race {race_id}");
+        let seed = race_seed(&f, race_id).await;
+        let config: race_protocol::config::ResolvedRaceConfig = serde_json::from_str(
+            &scalar::<String>(
+                &f,
+                &format!(r#"SELECT "engineConfigJson" FROM "Race" WHERE "id" = {race_id}"#),
+            )
+            .await,
         )
+        .unwrap();
+        assert_eq!(config.seed.as_str(), seed);
+        for (user_id, items, status) in &loadouts {
+            assert_eq!(status, "auto");
+            let raced = config
+                .loadouts
+                .iter()
+                .find(|loadout| loadout.player_id.as_str() == user_id.to_string())
+                .unwrap();
+            assert_eq!(
+                raced.item_ids.to_vec(),
+                autoduck_server::season3::loadout::parse_item_ids(items).unwrap(),
+                "race {race_id}, user {user_id}"
+            );
+        }
+        assert!(seeds.insert(seed), "race {race_id} reuses a seed");
+    }
+    assert_eq!(stored_loadouts(&f).await, loadouts);
+}
+
+/// A race whose result is stored is never run again: when the DB refuses the Season step, the
+/// race waits in FINISHED (its week still `racing`) and the next boot resolves that result.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_db_error_after_the_finish_keeps_the_result() {
+    let f = fixture(options()).await;
+    let week_id = locked_week(&f).await;
+    exec(
+        &f,
+        r#"CREATE TRIGGER "refuse" BEFORE UPDATE OF "status" ON "SeasonWeek"
+           WHEN NEW."status" = 'resolved' BEGIN SELECT RAISE(ABORT, 'disk trouble'); END"#,
+    )
+    .await;
+    let start = json!({ "action": "start-race", "weekId": week_id, "allowOffSchedule": true });
+    let (status, started) = admin(&f, start.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{started}");
+    let race_id = started["raceId"].as_i64().unwrap();
+    wait_for("the driver to give up", async || f.hub.running() == 0).await;
+    let state = async |f: &Fixture| -> (String, String, String, Option<i64>) {
+        sqlx::query_as(
+            r#"SELECT "Race"."status", "Race"."engineState", "SeasonWeek"."status", "SeasonWeek"."raceId"
+               FROM "Race", "SeasonWeek" WHERE "Race"."id" = ? AND "SeasonWeek"."id" = ?"#,
+        )
+        .bind(race_id)
         .bind(week_id)
+        .fetch_one(&f.db.reader)
+        .await
+        .unwrap()
+    };
+    assert_eq!(
+        state(&f).await,
+        (
+            "running".into(),
+            "FINISHED".into(),
+            "racing".into(),
+            Some(race_id)
+        )
+    );
+    let ranks = async |f: &Fixture| -> Vec<(i64, Option<i64>)> {
+        sqlx::query_as(
+            r#"SELECT "userId", "initialRank" FROM "RaceParticipant" WHERE "raceId" = ? AND "userId" <> 4 ORDER BY "userId""#,
+        )
+        .bind(race_id)
         .fetch_all(&f.db.reader)
         .await
         .unwrap()
     };
-    let at_lock = stored_loadouts(&f).await;
-    assert_eq!(at_lock.len(), 4);
-    for (user_id, items, status) in &at_lock {
-        assert_eq!(status, "auto");
-        assert_eq!(
-            *items,
-            autoduck_server::season3::loadout::auto_loadout_json(&seed_b, *user_id)
-        );
+    // Without the ghost: T1 leaves its rank to the Season step.
+    let finished = ranks(&f).await;
+    for body in [start, json!({ "action": "unlock", "weekId": week_id })] {
+        let (status, refused) = admin(&f, body).await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
     }
 
-    // start-race runs on seed B and derives the loadouts stored at the second lock.
-    let second = start(&f).await;
-    let (race_seed, config_json): (String, String) =
-        sqlx::query_as(r#"SELECT "raceSeed", "engineConfigJson" FROM "Race" WHERE "id" = ?"#)
-            .bind(second)
-            .fetch_one(&f.db.reader)
-            .await
-            .unwrap();
-    assert_eq!(race_seed, seed_b);
-    let config: race_protocol::config::ResolvedRaceConfig =
-        serde_json::from_str(&config_json).unwrap();
-    assert_eq!(config.seed.as_str(), seed_b);
-    assert_eq!(config.loadouts.len(), 4);
-    for loadout in &config.loadouts {
-        assert_eq!(
-            loadout.item_ids,
-            race_core::loadout::select_auto_loadout(&seed_b, loadout.player_id.as_str()),
-            "{}",
-            loadout.player_id.as_str()
-        );
-    }
-    assert_eq!(stored_loadouts(&f).await, at_lock);
+    exec(&f, r#"DROP TRIGGER "refuse""#).await;
+    let report = recovery::recover(&f.db).await.unwrap();
+    assert_eq!(report.resolved, [race_id]);
+    assert_eq!(
+        state(&f).await,
+        (
+            "finished".into(),
+            "RESOLVED".into(),
+            "resolved".into(),
+            Some(race_id)
+        )
+    );
+    assert_eq!(ranks(&f).await, finished);
 }

@@ -77,19 +77,6 @@ pub fn chaos_clock_ms() -> i64 {
     crate::season3::schedule::now_ms()
 }
 
-/// `sha256(seed)` as hex: the commitment logged instead of a seed (D17: seeds are never logged
-/// or sent before the race reveals them).
-#[must_use]
-pub fn seed_commit(seed: &str) -> String {
-    use sha2::{Digest, Sha256};
-    let digest = Sha256::digest(seed.as_bytes());
-    let mut out = String::with_capacity(64);
-    for byte in digest {
-        let _ = write!(out, "{byte:02x}");
-    }
-    out
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,13 +91,5 @@ mod tests {
                 .all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())
         );
         assert_ne!(a, b);
-    }
-
-    #[test]
-    fn commit_is_sha256_hex() {
-        assert_eq!(
-            seed_commit("abc"),
-            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
-        );
     }
 }

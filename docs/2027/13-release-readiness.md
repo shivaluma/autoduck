@@ -12,7 +12,8 @@ Tuesday job for a person, or for an agent that is told to do it.
 | Race view | a show for each event; a danger zone that follows the week's card, quiet until the final stretch; a camera that commits to the cut line late in the race; a verdict plate when the position is settled |
 | After the race | an incident report per loser and awards, built from the recorded events only |
 | Tools | `race-cli balance fairness` (slot fairness on identical ducks), per-event tables in `balance drama` |
-| Server hardening | admin answers no longer carry a race or Chaos seed; a TEST race never applies or shows the week's real Shield choices; `unlock` throws the lock seed and the automatic loadouts away, and every `lock` draws a new seed (`16-shield-mechanics.md` §8) |
+| Shield rules | at most 2 Shields per race (fewest used this season first, then a draw), one race of rest after using one, a request without a slot costs nothing (`16-shield-mechanics.md`) |
+| No early result | the race seed is drawn by the start itself, so the result does not exist before it; no API answer carries a seed; who has a Shield is shown when the race runs; the card is fixed once the week is locked; a stored result is never raced again |
 
 No schema change, no data migration, no new environment variable, no new dependency. Old races are untouched:
 they replay from their stored tracks.
@@ -40,6 +41,9 @@ they replay from their stored tracks.
 ## 3. Release steps (Tuesday or later, never a Monday)
 
 1. `git log origin/main..main`: the local commits of this work, nothing else.
+   **No race may be in flight at the deploy**: the last week is `resolved`, or `open`/`locked` with no race.
+   The old build does not store Shield slots on a race, so one it leaves in `FINISHED` would be resolved by
+   the new build without its Shields.
 2. Re-run the cheap gates on the release commit: `env SQLX_OFFLINE=true cargo test --workspace`,
    `cargo run -p race-cli --release -- golden check`, `pnpm build`, `node scripts/ci/wasm-determinism.mjs`,
    `pnpm test`, `pnpm lint`, `pnpm check:bundle`.
@@ -49,7 +53,8 @@ they replay from their stored tracks.
    stop-first, stop grace period ≥ 150 s.
 6. After the deploy: `/api/health` answers `{"ok":true,"db":true}`; open `/dev/race-lab` with the secret and
    run one lab race (it runs in the browser and writes nothing); open an old race page and play its replay;
-   open `/season-3/rules` and check that the ten river events are listed.
+   open `/season-3/rules` and check that the ten river events and the "2 suất Khiên" rule are listed.
+   Reload the host page (`/admin/season-3`): a tab from before the deploy expects a field that is gone.
 7. **Before the next Monday**, on the host's real setup (visible Chrome, Teams sharing the window): run one
    TEST race from the Race Desk and watch for stutter. This is the one check that could not be done here.
 
@@ -58,8 +63,8 @@ race page falls back to server snapshots until it is reloaded. Nothing else need
 
 ## 4. Rollback
 
-Redeploy the previous image (git `09f059e`, engine S3.17). The database needs nothing: no schema or data was
-changed. Races run on S3.18 stay stored with their own version and track.
+Redeploy the previous image (git `09f059e`, engine S3.17). The database needs nothing: no schema was
+changed. The old Shield rules come back with it: every request counts again, so tell the players. Races run on S3.18 stay stored with their own version and track.
 
 Not verified: how the **old** client plays the replay of a race recorded on S3.18 (its event stream contains
 kinds and a beat type the old client does not know). That path was not run. If a rollback is needed after an official S3.18 race, check that race's page first.
@@ -81,7 +86,7 @@ kinds and a beat type the old client does not know). That path was not run. If a
 | Existing product understood, external research done, concepts compared, direction chosen | done (`00`–`04`) |
 | New edition implemented and runnable | done |
 | Host workflow unchanged and short; players can stay offline | unchanged by this work |
-| Shields work | unchanged (Season rules untouched); three seed and secrecy leaks closed; new use rules proposed, not built (`16-shield-mechanics.md`) |
+| Shields work | new use rules built and tested end to end (`16-shield-mechanics.md` §10); Luật rừng, cost and forging unchanged |
 | Exactly two valid losers | 0 invalid results in every simulation run; 6 of 6 server races |
 | Randomness and fairness validated | done, with the limits stated in `09` §5 |
 | Outcomes recorded reliably; history protected | unchanged mechanisms; no schema or data change |

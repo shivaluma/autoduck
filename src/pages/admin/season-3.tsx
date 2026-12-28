@@ -71,7 +71,6 @@ type AdminState = {
     missingLoadoutNames?: string[]
     missingPredictionNames?: string[]
     fullyReadyUserIds?: number[]
-    shieldConfirmations: string[]
     recap: string | null
     raceId: number | null
     raceStatus: string | null
@@ -166,7 +165,7 @@ export default function AdminSeason3Page() {
   }
 
   async function rerace(week: { id: number; weekNumber: number; raceId?: number | null }) {
-    const ok = window.confirm(`ĐUA LẠI tuần ${week.weekNumber}?\n\nRace #${week.raceId} sẽ bị huỷ: Sẹo, Khiên, điểm, QP và King của race đó được hoàn lại, tuần quay về LOCKED với seed mới. Sau đó bấm bắt đầu để đua lại.`)
+    const ok = window.confirm(`ĐUA LẠI tuần ${week.weekNumber}?\n\nRace #${week.raceId} sẽ bị huỷ: Sẹo, Khiên, điểm, QP và King của race đó được hoàn lại, tuần quay về LOCKED với nguyên lá bài, trang bị và suất Khiên cũ. Bấm bắt đầu là đua lại với seed mới.`)
     if (!ok) return
     await act({ action: 'rerace-week', weekId: week.id })
   }
@@ -243,7 +242,7 @@ export default function AdminSeason3Page() {
                 {currentWeek.chaosGroups ? ` (${currentWeek.chaosGroups.length} nhóm)` : ''}
               </p>
             </div>
-            <div className="flex flex-wrap gap-2">
+            {currentWeek.status === 'open' ? <div className="flex flex-wrap gap-2">
               <button
                 type="button"
                 onClick={() => setShowChaosPicker((prev) => !prev)}
@@ -261,20 +260,18 @@ export default function AdminSeason3Page() {
                   🔀 XÁO TRỘN LẠI {currentWeek.chaosType === 'BOUNTY_HUNT' ? 'MỤC TIÊU' : 'NHÓM/CẶP'}
                 </button>
               )}
-              {canStartSeason3TestRace(currentWeek.status) && (
-                <button
-                  type="button"
-                  onClick={() => void act({ action: 'set-chaos', weekId: currentWeek.id, chaosType: 'RANDOM' })}
-                  className="rounded-xl bg-[var(--color-ggd-orange)] px-4 py-2.5 text-sm font-black text-white transition-transform hover:scale-105"
-                  title="Bốc ngẫu nhiên lá bài Chaos hoàn toàn mới"
-                >
-                  🎲 BỐC LẠI NGẪU NHIÊN (FORCE REROLL)
-                </button>
-              )}
-            </div>
+              <button
+                type="button"
+                onClick={() => void act({ action: 'set-chaos', weekId: currentWeek.id, chaosType: 'RANDOM' })}
+                className="rounded-xl bg-[var(--color-ggd-orange)] px-4 py-2.5 text-sm font-black text-white transition-transform hover:scale-105"
+                title="Bốc ngẫu nhiên lá bài Chaos hoàn toàn mới"
+              >
+                🎲 BỐC LẠI NGẪU NHIÊN (FORCE REROLL)
+              </button>
+            </div> : <p className="text-sm text-white/60">Đã khoá chuẩn bị nên lá bài giữ nguyên.</p>}
           </div>
 
-          {showChaosPicker && (
+          {showChaosPicker && currentWeek.status === 'open' && (
             <div className="mt-5 space-y-4 rounded-2xl border-2 border-white/15 bg-black/30 p-4">
               <div className="text-xs font-black uppercase tracking-wider text-white/50">1. Chọn loại lá bài Chaos:</div>
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -344,7 +341,6 @@ export default function AdminSeason3Page() {
                 </span>
                 <button
                   type="button"
-                  disabled={!canStartSeason3TestRace(currentWeek.status)}
                   onClick={() => {
                     void act({
                       action: 'set-chaos',
@@ -384,11 +380,10 @@ export default function AdminSeason3Page() {
           <div className="flex flex-wrap gap-2">
             <span className="rounded-full bg-[var(--color-ggd-neon-green)] px-4 py-2 font-black text-[var(--color-ggd-outline)]">🎒 Đã chọn Loadout {currentWeek.loadoutReadyCount}/{activePlayerCount}</span>
             <span className="rounded-full bg-[var(--color-ggd-orange)] px-4 py-2 font-black text-white">🔮 Đã dự đoán {currentWeek.predictionCount}/{activePlayerCount}</span>
-            <span className="rounded-full bg-[var(--color-ggd-sky)] px-4 py-2 font-black text-[var(--color-ggd-outline)]">🛡️ Bật Khiên {currentWeek.shieldConfirmations.length}/{activePlayerCount}</span>
           </div>
         </div>
         <p className="mt-2 text-sm text-white/60">Mục tiêu / Nhóm Chaos: {nameById.get(currentWeek.chaosTargetUserId ?? -1) ?? '—'}{currentWeek.chaosGroups ? ` · ${currentWeek.chaosGroups.map((group) => group.map((id) => nameById.get(id) ?? id).join(' + ')).join(' / ')}` : ''}</p>
-        <p className="mt-2 text-sm text-[var(--color-ggd-sky)]">🛡️ Đã xác nhận bật Khiên cứu mạng: {currentWeek.shieldConfirmations.length > 0 ? currentWeek.shieldConfirmations.join(', ') : 'Chưa có ai'}</p>
+        <p className="mt-2 text-sm text-[var(--color-ggd-sky)]">🛡️ Suất Khiên tự chia lúc khoá chuẩn bị. Ai có suất thì màn hình đua công bố khi xuất phát.</p>
         {currentWeek.skippedPlayerIds.length > 0 && <p className="mt-2 text-sm text-white/50">🛟 Tạm nghỉ tuần này: {currentWeek.skippedPlayerIds.map((id) => nameById.get(id) ?? id).join(', ')}</p>}
 
         {/* Missing Prep Tracker for Admin */}

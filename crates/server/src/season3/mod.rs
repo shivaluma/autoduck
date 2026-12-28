@@ -20,6 +20,7 @@
 //!   `chaosPayload`.
 //! - [`player`]: data access for the player routes (`/api/season3`, `/api/season3/redeem`).
 //! - [`loadout`]: `parseItemIds`, `serializeItemIds`, `selectAutoLoadout`.
+//! - [`shield_slots`]: who may use a Season Shield this week (at most two, one race of rest).
 //! - [`balance`]: the admin GET balance-telemetry aggregation.
 //! - [`resolution`]: the T2 meta plan (`executeSeason3Race` after the simulation).
 //!
@@ -38,6 +39,7 @@ pub mod player;
 pub mod resolution;
 pub mod resolve;
 pub mod schedule;
+pub mod shield_slots;
 pub mod test_mode;
 
 pub use cards::{CHAOS_CARDS, ChaosCard, chaos_label, parse_chaos_type};

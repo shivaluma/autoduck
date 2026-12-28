@@ -5,7 +5,8 @@
 //! unless `test`/`allowOffSchedule`, week status, 2–16 active ducks), the Chaos-card preflight
 //! (`preflight_card`, review M1: a card that cannot resolve is refused with 409 before the race
 //! runs), then the writes: auto loadouts (official only), the `Race` row (`pending`/`LOCKED`,
-//! versions 2.0.0/S3.16, the race seed), its participants, the week claim (official only:
+//! the versions, a race seed drawn here), its participants (`usedShield` = has a Shield slot,
+//! [`crate::season3::shield_slots`]), the week claim (official only:
 //! `locked` → `racing`), and `COUNTDOWN` with `engineConfigJson = JCS(resolved config)` and
 //! `seedCommit = sha256(engineConfigJson)` (D9). After the commit the race is handed to the
 //! [`LiveHub`]; the answer is `{ok: true, raceId, status: "pending"}` as in TS.
@@ -15,6 +16,10 @@
 //!   `Season 3 action failed`; here they answer 409 with the message, so the admin sees why.
 //! - A slot is reserved first: shutting down, `MAX_LIVE_RACES` reached or starts blocked → 503.
 //! - The preflight 409 (TS ran such races live and failed them at T2).
+//! - Every start draws its own race seed. TS (and this server before the Shield slots) drew it
+//!   at `lock`, so the outcome existed while the host could still change the card, and a start
+//!   after a failed race replayed the same outcome. `SeasonWeek.raceSeed` now only decides the
+//!   automatic loadouts and the Shield slots.
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -42,6 +47,7 @@ use crate::season3::payload::{
 };
 use crate::season3::resolution::{MetaPlayer, ResolutionInput, preflight_card};
 use crate::season3::schedule::{assert_season3_race_day, now_ms};
+use crate::season3::shield_slots::{LockedWeek, week_slots};
 use crate::season3::test_mode::{can_start_test_race, race_mode};
 
 fn internal(error: impl std::fmt::Display) -> ApiError {
@@ -114,6 +120,8 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
         }
     } else if week.status != "locked" {
         return Err(conflict("Phải lock prep trước khi đua"));
+    } else if let Some(refusal) = season.waits_for_earlier_week(week.week_number) {
+        return Err(conflict(refusal));
     }
     let mode = race_mode(test_mode);
     let mut claimed_race_id: Option<i64> = None;
@@ -131,10 +139,17 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
         }
     }
 
-    let race_seed = if test_mode {
-        create_race_seed()
+    // The outcome seed is drawn here, in the transaction that starts the race: until now it did
+    // not exist, so nobody could know the result while anything could still change. A start after
+    // a failed race draws another one. The week's own seed (from `lock`) only decides what the
+    // lock showed: the automatic loadouts and the Shield slots.
+    let race_seed = create_race_seed();
+    let lock_seed = if test_mode {
+        race_seed.as_str()
     } else {
-        week.race_seed.clone().unwrap_or_else(create_race_seed)
+        week.race_seed.as_deref().ok_or_else(|| {
+            conflict("Tuần chưa có seed chuẩn bị: mở lại chuẩn bị rồi khoá lần nữa")
+        })?
     };
     let skipped = parse_skipped_player_ids(week.skipped_player_ids_json.as_deref());
     let active: Vec<&PlayerWithUser> = season
@@ -149,17 +164,21 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
     let stored_loadouts = loadouts_for_week(&mut tx, week.id).await?;
     let mut loadouts: Vec<Loadout<'_>> = Vec::with_capacity(active.len());
     for entry in &active {
-        let ready = stored_loadouts
+        // `auto` rows are the loadouts `lock` drew and each player page shows; a test race
+        // draws its own, so it does not give those away.
+        let stored = stored_loadouts
             .iter()
             .find(|loadout| loadout.season_player_id == entry.player.id)
-            .filter(|loadout| loadout.status == "ready");
-        let (item_ids, auto) = match ready {
+            .filter(|loadout| {
+                loadout.status == "ready" || (!test_mode && loadout.status == "auto")
+            });
+        let (item_ids, auto) = match stored {
             Some(loadout) => (
                 parse_item_ids(&loadout.item_ids_json).map_err(internal)?,
-                false,
+                loadout.status == "auto",
             ),
             None => (
-                select_auto_loadout(&race_seed, &entry.player.user_id.to_string()).to_vec(),
+                select_auto_loadout(lock_seed, &entry.player.user_id.to_string()).to_vec(),
                 true,
             ),
         };
@@ -169,6 +188,23 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
             auto,
         });
     }
+
+    // Season Shields in effect. A test race has none: it runs while players can still react.
+    let shield_slots = if test_mode {
+        Vec::new()
+    } else {
+        week_slots(
+            &mut tx,
+            LockedWeek {
+                id: week.id,
+                season_id: week.season_id,
+                week_number: week.week_number,
+                lock_seed,
+                skipped: &skipped,
+            },
+        )
+        .await?
+    };
 
     // Review M1: a Chaos card that cannot resolve for any finish order is refused now.
     let meta_players: Vec<MetaPlayer<'_>> = season
@@ -256,10 +292,15 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
         sqlx::query(
             r#"INSERT INTO "RaceParticipant" ("raceId", "userId", "usedShield", "shieldBackfired",
                  "initialRank", "gotScar", "isClone", "displayName", "dragonEligible")
-               VALUES (?, ?, 0, 0, NULL, 0, 0, ?, 1)"#,
+               VALUES (?, ?, ?, 0, NULL, 0, 0, ?, 1)"#,
         )
         .bind(race_id)
         .bind(entry.player.user_id)
+        .bind(
+            shield_slots
+                .iter()
+                .any(|slot| slot.season_player_id == entry.player.id),
+        )
         .bind(&entry.user.name)
         .execute(&mut *tx)
         .await?;
@@ -363,6 +404,7 @@ async fn run(hub: &LiveHub, db: &Db, body: &Value) -> Result<Response, StartErro
         week = week.id,
         test = test_mode,
         seed_commit = %seed_commit,
+        shield_slots = ?shield_slots.iter().map(|slot| slot.user_id).collect::<Vec<_>>(),
         "race started"
     );
     hub.launch(

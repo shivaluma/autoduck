@@ -237,7 +237,7 @@ async fn shield_choice() {
         ok,
         (
             StatusCode::OK,
-            json!({"ok": true, "shieldConfirmed": true, "message": "Đã xác nhận dùng Shield tuần này."})
+            json!({"ok": true, "shieldConfirmed": true, "message": "Đã đăng ký dùng Khiên. Khoá tuần là biết có suất hay không."})
         )
     );
     post(&f, &json!({"token": "token-1", "action": "shield"})).await;
@@ -249,12 +249,44 @@ async fn shield_choice() {
         get(&f, "?token=token-1").await["currentWeek"]["shieldConfirmed"],
         true
     );
+    assert_eq!(
+        get(&f, "?token=token-1").await["currentWeek"]["shieldState"],
+        "requested"
+    );
+    // Nobody is told about anybody else's Shield; a duck sitting the week out has no state.
+    for query in ["", "?token=token-3"] {
+        assert_eq!(
+            get(&f, query).await["currentWeek"]["shieldState"],
+            Value::Null
+        );
+    }
     let off = post(
         &f,
         &json!({"token": "token-1", "action": "shield", "useShield": false}),
     )
     .await;
     assert_eq!(off.1["shieldConfirmed"], false);
+    // A re-race can take the Shield back after the request: it can still be withdrawn.
+    post(&f, &json!({"token": "token-1", "action": "shield"})).await;
+    exec(
+        &f.db,
+        r#"UPDATE "SeasonPlayer" SET "shields" = 0 WHERE "accessToken" = 'token-1'"#,
+    )
+    .await;
+    assert_eq!(
+        get(&f, "?token=token-1").await["currentWeek"]["shieldState"],
+        "requested"
+    );
+    let off = post(
+        &f,
+        &json!({"token": "token-1", "action": "shield", "useShield": false}),
+    )
+    .await;
+    assert_eq!(off.0, StatusCode::OK, "{}", off.1);
+    assert_eq!(
+        get(&f, "?token=token-1").await["currentWeek"]["shieldState"],
+        "none"
+    );
     assert_eq!(
         count(&f, r#"SELECT COUNT(*) FROM "SeasonShieldChoice""#).await,
         0
@@ -263,7 +295,7 @@ async fn shield_choice() {
         post(&f, &json!({"token": "token-2", "action": "shield"})).await,
         (
             StatusCode::BAD_REQUEST,
-            error("Bạn không có Shield để xác nhận")
+            error("Bạn chưa có Khiên để đăng ký")
         )
     );
     assert_eq!(

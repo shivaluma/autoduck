@@ -4,7 +4,7 @@
 //! - [`dashboard`]: the GET dashboard (players, weeks with readiness, rewards, balance);
 //! - [`ops`]: `GET ?report=ops`, including the replay-track gate (plan step 0.4, §4.5);
 //! - [`actions`]: the POST actions (`create-season`, `open-week`, `set-chaos`, `toggle-skip`,
-//!   `lock`, `unlock`, `extend-season`, `end-season`, the new `reseed-week`; `start-race` is
+//!   `lock`, `unlock`, `extend-season`, `end-season`; `start-race` is
 //!   Phase 5 and answers 501);
 //! - [`rerace`]: `rerace-week` ("Đua lại"): voids a resolved official race and re-locks its week;
 //! - [`seed`]: `createRaceSeed()` and the `set-chaos` clock, deterministic under `test-rng`;

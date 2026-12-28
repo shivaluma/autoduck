@@ -8,8 +8,8 @@ working session.
 Owner brief, narrowed on 2026-12-28: the 2027 edition is **the same river race** with new events, new
 mechanics and a better show. No new game, no new stack. Engine balance version `S3.18`.
 
-Follow-up asked the same day: research a new way to use Shields (cap per race, no back-to-back use, no way to
-know the result before the race). Result: `16-shield-mechanics.md`.
+Follow-up asked the same day: a new way to use Shields (cap per race, no back-to-back use, no way to know the
+result before the race). The owner fixed 2 slots and delegated the rest; built: `16-shield-mechanics.md`.
 
 ## Hard rules
 
@@ -33,7 +33,8 @@ know the result before the race). Result: `16-shield-mechanics.md`.
 | Balance write-up | `docs/balance/S3.18.md` | `balance drama` 8000, `balance mixed` 2000 |
 | Performance | `12` | comparison with S3.17 only |
 | Peer reviews (engine, engine verify, browser) | `11` §4 | every accepted finding fixed |
-| Shield research and three leak fixes | `16`, `crates/server` | season model, peer design review, 259 server tests, peer review of the diff |
+| Shield research and three leak fixes | `16`, `crates/server` | season model, peer design review, peer review of the diff |
+| Shield slots, rest, race seed drawn at the start | `season3/shield_slots.rs`, `live/start.rs`, `live/race.rs`, player, host, race and rules pages | 263 server tests, 146 web tests, a rendered week on a scratch DB, peer review and verify |
 | Release notes and steps | `13` | not released |
 
 Engine build id of the final engine: `62fed3b3ad6bcd38672cdb303a907c9053640af82363ffabbb917096a1fd5d4e`
@@ -44,7 +45,7 @@ Engine build id of the final engine: `62fed3b3ad6bcd38672cdb303a907c9053640af823
 1. **Push and deploy** (Tuesday): `13` §3.
 2. **Watch one TEST race on the host's real setup** with Teams sharing the window: `13` §3 step 7. Frame rate
    there is the one thing not measured.
-3. **Shield rules**: five owner decisions in `16` §9, then build §4–§5 (acceptance tests listed in §10).
+3. Tell the players about the Shield rules before the first week that uses them (text in `16` §1).
 4. Listen to the new sound cue against the music.
 5. After four official weeks: `race-cli balance mixed` again (SPEED builds drifted down slightly) and ask the
    team which events they would drop.

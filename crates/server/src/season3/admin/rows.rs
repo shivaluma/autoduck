@@ -168,18 +168,6 @@ pub struct SeasonPredictionRow {
     pub created_at: DbTime,
 }
 
-pub const SHIELD_CHOICE_COLUMNS: &str = r#""SeasonShieldChoice"."id", "SeasonShieldChoice"."weekId", "SeasonShieldChoice"."seasonPlayerId", "SeasonShieldChoice"."userId", "SeasonShieldChoice"."confirmedAt""#;
-
-#[derive(Debug, Clone, FromRow)]
-#[sqlx(rename_all = "camelCase")]
-pub struct SeasonShieldChoiceRow {
-    pub id: i64,
-    pub week_id: i64,
-    pub season_player_id: i64,
-    pub user_id: i64,
-    pub confirmed_at: DbTime,
-}
-
 /// `race: { select: { id: true, status: true } }`.
 #[derive(Debug, Clone, FromRow)]
 pub struct RaceStatusRow {
@@ -332,6 +320,24 @@ pub struct ActiveSeason {
     pub players: Vec<PlayerWithUser>,
     /// `weeksPlan: { orderBy: { weekNumber: 'desc' } }`.
     pub weeks: Vec<SeasonWeekRow>,
+}
+
+impl ActiveSeason {
+    /// The message that refuses to lock or officially start week `week_number` while an earlier
+    /// one has no result ("Đua lại" puts a week back while the next one is open): until then the
+    /// Shield balances and rests its slots depend on are not final.
+    #[must_use]
+    pub fn waits_for_earlier_week(&self, week_number: i64) -> Option<String> {
+        let earlier = self
+            .weeks
+            .iter()
+            .filter(|week| week.week_number < week_number && week.status != "resolved")
+            .map(|week| week.week_number)
+            .min()?;
+        Some(format!(
+            "Tuần {earlier} chưa có kết quả: đua xong tuần đó rồi mới tới tuần này"
+        ))
+    }
 }
 
 /// Loads the POST `findFirst({ where: { status: 'active' }, include: { players: { include:

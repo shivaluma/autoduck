@@ -10,7 +10,8 @@ The 2027 edition in one page. Exact rules and numbers: `06-race-mechanics.md` (c
 | Weekly official race, started by the host from `/admin/season-3` | unchanged |
 | Nobody has to log in; default loadouts; Shields set on the player page | unchanged |
 | Chaos cards decide the losers from the raw standings (NORMAL: the last two) | unchanged |
-| Season meta: Scars, Shields, Luật rừng, QP, predictions, cosmetics | unchanged |
+| Season meta: Scars, Luật rừng, QP, predictions, cosmetics | unchanged |
+| Shields | at most 2 per race, one race of rest after using one (`16-shield-mechanics.md`) |
 | Items, pickups, hazards, auto-use AI | unchanged rules; ties no longer go against the lowest player id |
 | Race length | about 57 s (unchanged) |
 | Replays | stored tracks; old races never re-simulate |

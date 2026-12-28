@@ -18,21 +18,15 @@
 //! - `=== userId` comparisons are numeric equality on doubles;
 //! - `Math.max(1, body.weeks ?? 12)` uses `ToNumber`.
 //!
-//! `reseed-week` is new (plan Phase 3, risk R24): allowed only when the week is `locked` with no
-//! race attached and not resolved, and the latest official race run with its current seed
-//! `failed` before it finished (engine state before `FINISHED`, no `CHAOS_RESOLVED` event). A
-//! race that finished was shown live, and one that resolved already applied the season effects:
-//! neither may be re-rolled. It draws a new race seed, appends the old one to
-//! `SeasonWeek.previousRaceSeeds` (JSON array), re-rolls the auto loadouts from the new seed (as
-//! `lock` does) and logs an audit line with seed commitments. Neither the log nor the answer
-//! carries a seed (D17). The column is schema 0.8 (`ea1dc1e` on main), which the verifier
-//! requires, so it always exists here. A re-seed cannot fix a Chaos card that fails resolution
-//! (a ghost Wanted target, groups outside the lobby): only `set-chaos`/`toggle-skip` do.
-//!
 //! Seeds and answers (not in TS, which returned the Prisma row): no answer carries `raceSeed`,
-//! `previousRaceSeeds` or `chaosSeed`; the `week` object is the [`AdminWeek`] allowlist. `unlock`
-//! drops the week's race seed (TS kept it) and the `auto` loadouts drawn from it, so prep never
-//! re-opens on a seed that `lock` fixed; `lock` always draws a new seed, whatever the row holds.
+//! `previousRaceSeeds` or `chaosSeed`; the `week` object is the [`AdminWeek`] allowlist.
+//!
+//! `SeasonWeek.raceSeed` is the week's **preparation** seed: it decides the automatic loadouts
+//! and the Shield slots ([`crate::season3::shield_slots`]), never a race, because each start
+//! draws its own seed (`live/start.rs`). The first `lock` draws it and it stays for the life of
+//! the week: `unlock`, a failed race and `rerace-week` keep it, so locking again cannot be used
+//! to draw the slots again. `previousRaceSeeds` holds the race seeds older builds replaced;
+//! nothing writes it any more.
 
 use axum::Json;
 use axum::http::StatusCode;
@@ -47,7 +41,7 @@ use super::rows::{
     ActiveSeason, AdminWeek, PlayerWithUser, SeasonLoadoutRow, SeasonWeekRow, load_active_season,
     loadouts_for_week, reload_season, reload_week, week_by_id,
 };
-use super::seed::{chaos_clock_ms, create_race_seed, seed_commit};
+use super::seed::{chaos_clock_ms, create_race_seed};
 use crate::cosmetics::ids::uuid_v4;
 use crate::cosmetics::inventory::grant_starter_cosmetics;
 use crate::cosmetics::js::{self, prisma_int, property, truthy};
@@ -212,7 +206,6 @@ pub async fn run(db: &Db, body: &Value) -> ActionResult {
         Some("lock") => lock(&mut tx, body, &season).await?,
         Some("unlock") => unlock(&mut tx, body, &season).await?,
         Some("end-season") => end_season(&mut tx, body, &season).await?,
-        Some("reseed-week") => reseed_week(&mut tx, body, &season).await?,
         Some("rerace-week") => super::rerace::rerace_week(&mut tx, body, &season).await?,
         _ => return Err(bad_request("Unknown Season 3 admin action")),
     };
@@ -527,10 +520,7 @@ async fn open_week(
 }
 
 /// `skipped` → the players who race this week, in `season.players` order.
-pub(super) fn active_players<'a>(
-    season: &'a ActiveSeason,
-    skipped: &[f64],
-) -> Vec<&'a PlayerWithUser> {
+fn active_players<'a>(season: &'a ActiveSeason, skipped: &[f64]) -> Vec<&'a PlayerWithUser> {
     season
         .players
         .iter()
@@ -557,10 +547,12 @@ async fn set_chaos(
     let Some(week) = week_by_id(conn, lookup_id(week_value)?).await? else {
         return Err(fail(StatusCode::NOT_FOUND, "Tuần không tồn tại"));
     };
-    if week.status != "open" && week.status != "locked" {
+    // TS also allowed `locked`. By then the Shield slots are given out, so a new card would
+    // make them worth more or less after the fact.
+    if week.status != "open" {
         return Err(fail(
             StatusCode::CONFLICT,
-            "Chỉ có thể đổi lá bài Chaos khi tuần chưa bắt đầu đua",
+            "Chỉ đổi được lá bài Chaos khi tuần đang mở: mở lại chuẩn bị trước",
         ));
     }
     let skipped = parse_skipped_player_ids(week.skipped_player_ids_json.as_deref());
@@ -897,11 +889,11 @@ async fn toggle_skip(
 }
 
 // ---------------------------------------------------------------------------------------------
-// lock, unlock, reseed-week
+// lock, unlock
 
 /// The `lock` loop: every active player without a `ready` loadout gets the auto loadout of
 /// `seed` (`selectAutoLoadout(seed, String(userId))`), upserted as `auto` with `lockedAt` now.
-pub(super) async fn write_auto_loadouts(
+async fn write_auto_loadouts(
     conn: &mut SqliteConnection,
     week_id: i64,
     active: &[&PlayerWithUser],
@@ -944,19 +936,19 @@ async fn lock(conn: &mut SqliteConnection, body: &Value, season: &ActiveSeason) 
         season
             .weeks
             .iter()
-            .find(|week| week.status == "open")
+            .filter(|week| week.status == "open")
+            .min_by_key(|week| week.week_number)
             .cloned()
     })
     .await?;
     let Some(week) = week.filter(|week| week.status == "open") else {
         return Err(fail(StatusCode::CONFLICT, "Tuần không ở trạng thái open"));
     };
-    // Always a new seed: an `open` week has none since `unlock` drops it, but a week that the
-    // TS server or an older build re-opened still holds the seed of its first lock, which the
-    // host has seen (and everybody, after a race that failed while RACING). Prep was open on it,
-    // so it must not decide the race.
-    let (previous_json, _) = retire_race_seed(conn, &week).await?;
-    let seed = create_race_seed();
+    if let Some(refusal) = season.waits_for_earlier_week(week.week_number) {
+        return Err(fail(StatusCode::CONFLICT, refusal));
+    }
+    // Kept across `unlock` (module docs).
+    let seed = week.race_seed.clone().unwrap_or_else(create_race_seed);
     let skipped = parse_skipped_player_ids(week.skipped_player_ids_json.as_deref());
     let active = active_players(season, &skipped);
     let existing = loadouts_for_week(conn, week.id).await?;
@@ -964,47 +956,16 @@ async fn lock(conn: &mut SqliteConnection, body: &Value, season: &ActiveSeason) 
     let now = DbTime::now();
     sqlx::query(
         r#"UPDATE "SeasonWeek" SET "status" = 'locked', "predictionsLockedAt" = ?, "raceSeed" = ?,
-               "previousRaceSeeds" = ?, "updatedAt" = ?
+               "updatedAt" = ?
            WHERE "id" = ?"#,
     )
     .bind(now)
     .bind(&seed)
-    .bind(previous_json)
     .bind(now)
     .bind(week.id)
     .execute(&mut *conn)
     .await?;
     Ok(week_response(reload_week(conn, week.id).await?))
-}
-
-/// What `previousRaceSeeds` becomes when the week's current race seed is thrown away, and
-/// whether an official race ran with that seed.
-///
-/// A seed an official race ran with (a race that failed: a resolved week cannot get here) is
-/// appended, as `reseed-week` and `rerace-week` do, so the week keeps a record of every seed
-/// that was ever public. A seed no official race used leaves the column as it is.
-async fn retire_race_seed(
-    conn: &mut SqliteConnection,
-    week: &SeasonWeekRow,
-) -> Result<(Option<String>, bool), ActionError> {
-    let Some(old_seed) = &week.race_seed else {
-        return Ok((week.previous_race_seeds.clone(), false));
-    };
-    let raced: bool = sqlx::query_scalar(
-        r#"SELECT EXISTS (SELECT 1 FROM "Race" WHERE "raceSeed" = ? AND "isTest" = 0)"#,
-    )
-    .bind(old_seed)
-    .fetch_one(&mut *conn)
-    .await?;
-    if !raced {
-        return Ok((week.previous_race_seeds.clone(), false));
-    }
-    let mut previous = previous_race_seeds(week)?;
-    previous.push(old_seed.clone());
-    Ok((
-        Some(serde_json::to_string(&previous).map_err(internal)?),
-        true,
-    ))
 }
 
 async fn unlock(conn: &mut SqliteConnection, body: &Value, season: &ActiveSeason) -> ActionResult {
@@ -1022,24 +983,17 @@ async fn unlock(conn: &mut SqliteConnection, body: &Value, season: &ActiveSeason
             "Chỉ có thể mở lại trước khi race bắt đầu",
         ));
     };
-    // Re-opening prep lets every player change Shield, loadout and prediction again, so the
-    // seed drawn at `lock` must not outlive it: the outcome depends only on seed and config, and
-    // after a race that failed while RACING the seed is already public (race detail and SSE
-    // reveal it from RACING on, D17). The next `lock` draws a fresh one and writes every `auto`
-    // loadout from it (`write_auto_loadouts`); `start-race` derives them from the same seed.
-    let (previous_json, raced) = retire_race_seed(conn, &week).await?;
-    // The automatic loadouts came from the dropped seed and the next `lock` draws new ones:
-    // left in place, the prep page would show them as this week's equipment. `ready` rows (a
+    // The automatic loadouts go: left in place, the prep page would show them as this week's
+    // equipment. The next `lock` writes the same ones from the kept seed. `ready` rows (a
     // player's own choice) stay.
     sqlx::query(r#"DELETE FROM "SeasonLoadout" WHERE "weekId" = ? AND "status" = 'auto'"#)
         .bind(week.id)
         .execute(&mut *conn)
         .await?;
     sqlx::query(
-        r#"UPDATE "SeasonWeek" SET "status" = 'open', "predictionsLockedAt" = NULL, "raceSeed" = NULL,
-               "previousRaceSeeds" = ?, "updatedAt" = ? WHERE "id" = ?"#,
+        r#"UPDATE "SeasonWeek" SET "status" = 'open', "predictionsLockedAt" = NULL,
+               "updatedAt" = ? WHERE "id" = ?"#,
     )
-    .bind(previous_json)
     .bind(DbTime::now())
     .bind(week.id)
     .execute(&mut *conn)
@@ -1049,136 +1003,7 @@ async fn unlock(conn: &mut SqliteConnection, body: &Value, season: &ActiveSeason
         action = "unlock",
         week_id = week.id,
         week_number = week.week_number,
-        old_seed_commit = %week.race_seed.as_deref().map(seed_commit).unwrap_or_default(),
-        old_seed_raced = raced,
-        "Season 3 week re-opened: race seed dropped"
+        "Season 3 week re-opened"
     );
     Ok(week_response(reload_week(conn, week.id).await?))
-}
-
-/// `SeasonWeek.previousRaceSeeds` as a list (NULL or empty text: none).
-fn previous_race_seeds(week: &SeasonWeekRow) -> Result<Vec<String>, ActionError> {
-    match week.previous_race_seeds.as_deref() {
-        None | Some("") => Ok(Vec::new()),
-        Some(text) => serde_json::from_str(text).map_err(|error| {
-            internal(format!(
-                "SeasonWeek.previousRaceSeeds is not a JSON string array: {error}"
-            ))
-        }),
-    }
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct Reseeded {
-    ok: bool,
-    week_id: i64,
-    /// `sha256(raceSeed)` of the new seed: the answer never carries a seed (D17).
-    seed_commit: String,
-    failed_race_id: i64,
-    previous_race_seed_count: usize,
-}
-
-const RESEED_REFUSED: &str =
-    "Chỉ re-seed được khi tuần đang locked và race gần nhất của seed hiện tại đã failed";
-const RESEED_REFUSED_FINISHED: &str = "Race gần nhất của seed hiện tại đã chạy xong (đã phát live hoặc đã resolve): không re-seed được";
-
-/// Engine states a race can fail in before its result exists (`lib/racing/state-machine.ts`).
-const PRE_FINISH_ENGINE_STATES: [&str; 6] = [
-    "CREATED",
-    "CHAOS_REVEALED",
-    "PREPARING",
-    "LOCKED",
-    "COUNTDOWN",
-    "RACING",
-];
-
-async fn reseed_week(
-    conn: &mut SqliteConnection,
-    body: &Value,
-    season: &ActiveSeason,
-) -> ActionResult {
-    let week_value = property(body, "weekId");
-    if !truthy(week_value) {
-        return Err(bad_request("weekId là bắt buộc"));
-    }
-    let Some(week) = week_by_id(conn, lookup_id(week_value)?).await? else {
-        return Err(fail(StatusCode::NOT_FOUND, "Tuần không tồn tại"));
-    };
-    if week.season_id != season.season.id {
-        return Err(fail(StatusCode::CONFLICT, "Tuần không thuộc Season active"));
-    }
-    // A failed official race returns its week to `locked` with `raceId` NULL
-    // (`executeSeason3Race`'s catch, and D22 recovery); the race keeps the seed it ran with.
-    let (Some(old_seed), "locked", None, None) = (
-        week.race_seed.clone(),
-        week.status.as_str(),
-        week.race_id,
-        week.resolved_at.as_ref(),
-    ) else {
-        return Err(fail(StatusCode::CONFLICT, RESEED_REFUSED));
-    };
-    let last: Option<(i64, String, Option<String>, bool)> = sqlx::query_as(
-        r#"SELECT "id", "status", "engineState", EXISTS (SELECT 1 FROM "RaceEngineEvent" WHERE "RaceEngineEvent"."raceId" = "Race"."id" AND "RaceEngineEvent"."type" = 'CHAOS_RESOLVED') FROM "Race" WHERE "raceSeed" = ? AND "isTest" = 0 ORDER BY "id" DESC LIMIT 1"#,
-    )
-    .bind(&old_seed)
-    .fetch_optional(&mut *conn)
-    .await?;
-    let Some((failed_race_id, _, engine_state, resolved_event)) =
-        last.filter(|(_, status, _, _)| status == "failed")
-    else {
-        return Err(fail(StatusCode::CONFLICT, RESEED_REFUSED));
-    };
-    let failed_before_finish = engine_state
-        .as_deref()
-        .is_some_and(|state| PRE_FINISH_ENGINE_STATES.contains(&state));
-    if !failed_before_finish || resolved_event {
-        tracing::warn!(
-            target: "audit",
-            action = "reseed-week",
-            week_id = week.id,
-            failed_race_id,
-            engine_state = engine_state.as_deref().unwrap_or("NULL"),
-            resolved_event,
-            "Season 3 re-seed refused: the failed race had finished"
-        );
-        return Err(fail(StatusCode::CONFLICT, RESEED_REFUSED_FINISHED));
-    }
-
-    let mut previous = previous_race_seeds(&week)?;
-    previous.push(old_seed.clone());
-    let new_seed = create_race_seed();
-
-    let skipped = parse_skipped_player_ids(week.skipped_player_ids_json.as_deref());
-    let active = active_players(season, &skipped);
-    let existing = loadouts_for_week(conn, week.id).await?;
-    write_auto_loadouts(conn, week.id, &active, &existing, &new_seed).await?;
-    sqlx::query(
-        r#"UPDATE "SeasonWeek" SET "raceSeed" = ?, "previousRaceSeeds" = ?, "updatedAt" = ? WHERE "id" = ?"#,
-    )
-    .bind(&new_seed)
-    .bind(serde_json::to_string(&previous).map_err(internal)?)
-    .bind(DbTime::now())
-    .bind(week.id)
-    .execute(&mut *conn)
-    .await?;
-    tracing::warn!(
-        target: "audit",
-        action = "reseed-week",
-        week_id = week.id,
-        week_number = week.week_number,
-        failed_race_id,
-        engine_state = engine_state.as_deref().unwrap_or("NULL"),
-        old_seed_commit = %seed_commit(&old_seed),
-        new_seed_commit = %seed_commit(&new_seed),
-        previous_seeds = previous.len(),
-        "Season 3 week re-seeded after a failed race"
-    );
-    Ok(ok_json(&Reseeded {
-        ok: true,
-        week_id: week.id,
-        seed_commit: seed_commit(&new_seed),
-        failed_race_id,
-        previous_race_seed_count: previous.len(),
-    }))
 }

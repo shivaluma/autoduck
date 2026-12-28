@@ -189,7 +189,7 @@ export function Season3RulesGuide() {
         </div>
 
         <div className="rounded-2xl border-2 border-[var(--color-ggd-gold)]/40 bg-[var(--color-ggd-gold)]/10 p-4 text-sm font-medium text-white/90">
-          🛡️ <b>Tóm tắt Khiên trong 1 câu:</b> Khi bạn tick chọn dùng Khiên ở bước Chuẩn Bị, Khiên sẽ luôn bị tiêu hao sau race đó; nếu bạn rơi vào nhóm thua của Chaos tuần đó, Khiên sẽ đỡ trọn vẹn và bạn <b>không bị nhận Sẹo</b> — theo <b>luật rừng</b>, Sẹo đó chuyển sang chú vịt kế tiếp không bật Khiên.
+          🛡️ <b>Tóm tắt Khiên trong 1 câu:</b> Mỗi tuần tối đa 2 vịt có suất Khiên; có suất thì Khiên luôn bị tiêu hao sau race đó, và nếu bạn rơi vào nhóm thua của Chaos tuần đó, Khiên sẽ đỡ trọn vẹn và bạn <b>không bị nhận Sẹo</b> — theo <b>luật rừng</b>, Sẹo đó chuyển sang chú vịt kế tiếp không có suất Khiên.
         </div>
       </Section>
 
@@ -430,7 +430,7 @@ export function Season3RulesGuide() {
         <div className="text-4xl">🦆🏁</div>
         <h3 className="mt-2 gx-title text-2xl text-white sm:text-3xl">Đã sẵn sàng xuống nước?</h3>
         <p className="mt-2 text-sm text-white/65">
-          Vào ngay sảnh Season 3 để khóa Loadout, kích hoạt Khiên và gửi Dự đoán cho tuần thi đấu này!
+          Vào ngay sảnh Season 3 để khóa Loadout, đăng ký Khiên và gửi Dự đoán cho tuần thi đấu này!
         </p>
         <Link
           to="/season-3"

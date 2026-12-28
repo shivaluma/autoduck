@@ -1,6 +1,8 @@
 //! One race, start to finish (D23): countdown → RACING → driver thread → T1 → T2 → best-effort
-//! stats/telemetry. Any failure before T2 commits marks the race `failed` and returns an
-//! official week to `locked` ([`fail_race`]), as `executeSeason3Race`'s catch does.
+//! stats/telemetry. A failure before T1 commits, or a T2 that refuses the result for good, marks
+//! the race `failed` and returns an official week to `locked` ([`fail_race`]), as
+//! `executeSeason3Race`'s catch does. A DB error in T2 does not: the result is stored, so the
+//! race keeps it ([`Failure::ResultStored`]).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -23,14 +25,62 @@ pub(crate) async fn run(hub: &LiveHub, session: &Arc<LiveSession>, spec: LaunchS
     let db = hub.db().clone();
     let race_id = spec.race_id;
     let is_test = spec.is_test;
-    if let Err(reason) = drive(hub, session, spec).await {
-        tracing::error!(race = race_id, tick = session.server_tick(), %reason, "race failed");
-        fail_race(&db, race_id, is_test).await;
-        session.failed();
+    match drive(hub, session, spec).await {
+        Ok(()) => {}
+        Err(Failure::NoResult(reason)) => {
+            tracing::error!(race = race_id, tick = session.server_tick(), %reason, "race failed");
+            fail_race(&db, race_id, is_test).await;
+            session.failed();
+        }
+        Err(Failure::ResultStored(reason)) => {
+            tracing::error!(
+                race = race_id,
+                %reason,
+                "race finished but not resolved: left in FINISHED, the next boot resolves it"
+            );
+            session.close();
+        }
     }
 }
 
-async fn drive(hub: &LiveHub, session: &Arc<LiveSession>, spec: LaunchSpec) -> Result<(), String> {
+/// Why [`drive`] stopped.
+enum Failure {
+    /// No result that counts: the race is marked failed and its week can start another one.
+    NoResult(String),
+    /// Everybody saw the result and T1 stored it, but the DB refused T2. The race must not run
+    /// again; it waits in FINISHED (its week in `racing`) for crash recovery.
+    ResultStored(String),
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self::NoResult(reason)
+    }
+}
+
+/// Tries of a DB step the race cannot do without.
+const DB_ATTEMPTS: u32 = 5;
+
+fn retry_delay(attempt: u32) -> Duration {
+    Duration::from_millis(500 * u64::from(attempt))
+}
+
+/// T2, tried again on DB errors (a busy or full disk is usually over in a few seconds).
+async fn resolve_with_retry(db: &Db, race_id: i64, week_id: i64) -> Result<T2Outcome, T2Error> {
+    let mut attempt = 1_u32;
+    loop {
+        match resolve_finished_race(db, race_id, Some(week_id)).await {
+            Err(error) if !error.is_permanent() && attempt < DB_ATTEMPTS => {
+                tracing::error!(race = race_id, attempt, %error, "T2 failed; trying again");
+                tokio::time::sleep(retry_delay(attempt)).await;
+                attempt += 1;
+            }
+            outcome => return outcome,
+        }
+    }
+}
+
+async fn drive(hub: &LiveHub, session: &Arc<LiveSession>, spec: LaunchSpec) -> Result<(), Failure> {
     let db = hub.db();
     let options = hub.options();
     let race_id = spec.race_id;
@@ -57,13 +107,20 @@ async fn drive(hub: &LiveHub, session: &Arc<LiveSession>, spec: LaunchSpec) -> R
     );
     let output = match receiver.await {
         Ok(Ok(output)) => output,
-        Ok(Err(failure)) => return Err(failure.to_string()),
-        Err(_) => return Err("driver thread ended without a result".into()),
+        Ok(Err(failure)) => return Err(failure.to_string().into()),
+        Err(_) => return Err("driver thread ended without a result".to_owned().into()),
     };
 
-    write_t1(db, race_id, &output)
-        .await
-        .map_err(|error| format!("T1: {error:#}"))?;
+    // Everybody has watched this race to the end, so a passing DB error must not cost its result.
+    let mut attempt = 1_u32;
+    while let Err(error) = write_t1(db, race_id, &output).await {
+        if attempt == DB_ATTEMPTS {
+            return Err(format!("T1: {error:#}").into());
+        }
+        tracing::error!(race = race_id, attempt, error = %format!("{error:#}"), "T1 failed; trying again");
+        tokio::time::sleep(retry_delay(attempt)).await;
+        attempt += 1;
+    }
     session.finished(output.final_tick, &finished_frame(&output));
     if options.stop_after_t1 {
         tracing::warn!(
@@ -74,12 +131,13 @@ async fn drive(hub: &LiveHub, session: &Arc<LiveSession>, spec: LaunchSpec) -> R
         return Ok(());
     }
 
-    let final_verdict = match resolve_finished_race(db, race_id, Some(spec.week_id)).await {
+    let final_verdict = match resolve_with_retry(db, race_id, spec.week_id).await {
         Ok(T2Outcome::Resolved { final_verdict, .. }) => final_verdict,
         Ok(T2Outcome::NotFinished { engine_state }) => {
-            return Err(format!("T2: race is {engine_state}, not FINISHED"));
+            return Err(format!("T2: race is {engine_state}, not FINISHED").into());
         }
-        Err(error) => return Err(format!("T2: {error}")),
+        Err(error) if error.is_permanent() => return Err(format!("T2: {error}").into()),
+        Err(error) => return Err(Failure::ResultStored(format!("T2: {error}"))),
     };
 
     session.resolved(&json!({
@@ -269,12 +327,12 @@ async fn insert_track(
 /// goes back to `locked` with no race. Retried a few times, since a week left `racing` on a
 /// failed race can only be fixed by hand.
 pub async fn fail_race(db: &Db, race_id: i64, is_test: bool) {
-    for attempt in 1..=5_u32 {
+    for attempt in 1..=DB_ATTEMPTS {
         match try_fail_race(db, race_id, is_test).await {
             Ok(()) => return,
             Err(error) => {
                 tracing::error!(race = race_id, attempt, %error, "cannot mark the race failed");
-                tokio::time::sleep(Duration::from_millis(500 * u64::from(attempt))).await;
+                tokio::time::sleep(retry_delay(attempt)).await;
             }
         }
     }

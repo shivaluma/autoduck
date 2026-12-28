@@ -34,6 +34,7 @@ use axum::routing::{get, post};
 use race_core::catalog::RACE_ITEM_CATALOG;
 use race_core::loadout::LoadoutError;
 use serde_json::{Map, Value, json};
+use sqlx::SqliteConnection;
 
 use crate::auth::google::has_google_link;
 use crate::auth::js_trim;
@@ -54,6 +55,9 @@ use crate::season3::payload::{
 use crate::season3::player::{
     self, ActiveSeason, LoadError, PlayerEntry, RedeemSeason, SeasonRewardRow, WeekEntry,
     js_slice_utf16,
+};
+use crate::season3::shield_slots::{
+    LockedWeek, ShieldState, resting_user_ids, shield_state, week_slots,
 };
 
 pub fn router() -> Router<AppState> {
@@ -184,7 +188,9 @@ async fn get_inner(state: &AppState, token: Option<&str>) -> Result<Response, Fa
     // bound only guards against a row deleted concurrently in between.
     let mut granted = 0;
     loop {
-        let mut conn = state.db().reader.acquire().await?;
+        // One snapshot: a race that resolves between two of these reads would otherwise show the
+        // viewer a Shield state that never existed.
+        let mut conn = state.db().reader.begin().await?;
         let Some(season) = player::load_active_season(&mut conn).await? else {
             return Ok(json_ok(&json!({ "season": null })));
         };
@@ -199,7 +205,7 @@ async fn get_inner(state: &AppState, token: Option<&str>) -> Result<Response, Fa
             && granted < 3
         {
             let viewer_id = viewer.row.id;
-            drop(conn);
+            conn.commit().await?;
             let mut tx = state.db().begin_write().await?;
             grant_starter_cosmetics(&mut tx, viewer_id).await?;
             tx.commit().await?;
@@ -210,21 +216,72 @@ async fn get_inner(state: &AppState, token: Option<&str>) -> Result<Response, Fa
             Some(viewer) => player::live_race(&mut conn, viewer.row.user_id).await?,
             None => None,
         };
-        drop(conn);
-        let body = render(&season, viewer, live_race.as_ref())?;
+        let shield = match viewer {
+            Some(viewer) => viewer_shield(&mut conn, &season, viewer).await?,
+            None => None,
+        };
+        conn.commit().await?;
+        let body = render(&season, viewer, live_race.as_ref(), shield)?;
         return Ok(json_ok(&body));
     }
+}
+
+/// The week the player page shows: the first one without a result.
+fn current_week(season: &ActiveSeason) -> Option<&WeekEntry> {
+    season
+        .weeks
+        .iter()
+        .find(|week| week.row.status != "resolved")
+}
+
+/// The viewer's Shield this week; `None` without a week, or when the viewer sits it out.
+async fn viewer_shield(
+    conn: &mut SqliteConnection,
+    season: &ActiveSeason,
+    viewer: &PlayerEntry,
+) -> Result<Option<ShieldState>, sqlx::Error> {
+    let Some(week) = current_week(season) else {
+        return Ok(None);
+    };
+    let skipped = parse_skipped_player_ids(week.row.skipped_player_ids_json.as_deref());
+    if skipped_contains(&skipped, viewer.row.user_id) {
+        return Ok(None);
+    }
+    let resting = resting_user_ids(conn, week.row.season_id, week.row.week_number).await?;
+    let slots = match week.row.race_seed.as_deref() {
+        Some(lock_seed) if week.row.status != "open" => Some(
+            week_slots(
+                conn,
+                LockedWeek {
+                    id: week.row.id,
+                    season_id: week.row.season_id,
+                    week_number: week.row.week_number,
+                    lock_seed,
+                    skipped: &skipped,
+                },
+            )
+            .await?,
+        ),
+        _ => None,
+    };
+    Ok(Some(shield_state(
+        viewer.row.shields,
+        resting.contains(&viewer.row.user_id),
+        week.shield_choices
+            .iter()
+            .any(|choice| choice.season_player_id == viewer.row.id),
+        slots.as_deref(),
+        viewer.row.id,
+    )))
 }
 
 fn render(
     season: &ActiveSeason,
     viewer: Option<&PlayerEntry>,
     live_race: Option<&player::LiveRace>,
+    shield: Option<ShieldState>,
 ) -> Result<Value, Failure> {
-    let current_week = season
-        .weeks
-        .iter()
-        .find(|week| week.row.status != "resolved");
+    let current_week = current_week(season);
     let skipped = parse_skipped_player_ids(
         current_week.and_then(|week| week.row.skipped_player_ids_json.as_deref()),
     );
@@ -284,7 +341,7 @@ fn render(
         })
         .collect();
     let current_week_json = match current_week {
-        Some(week) => render_current_week(season, week, viewer, &skipped)?,
+        Some(week) => render_current_week(season, week, viewer, &skipped, shield)?,
         None => Value::Null,
     };
     let latest_reveal = latest_resolved.map(|week| {
@@ -346,6 +403,7 @@ fn render_current_week(
     week: &WeekEntry,
     viewer: Option<&PlayerEntry>,
     skipped: &[f64],
+    shield: Option<ShieldState>,
 ) -> Result<Value, Failure> {
     let row = &week.row;
     let viewer_loadout = viewer.and_then(|viewer| {
@@ -437,6 +495,7 @@ fn render_current_week(
             })
             .into(),
     );
+    out.insert("shieldState".into(), to_value(&shield)?);
     out.insert(
         "loadoutReadyCount".into(),
         week.loadouts
@@ -518,9 +577,6 @@ async fn post_inner(state: &AppState, bytes: &[u8]) -> Result<Response, Failure>
     }
 
     if action == Some("shield") {
-        if player.shields < 1 {
-            return Err(ApiError::bad_request("Bạn không có Shield để xác nhận").into());
-        }
         let mut tx = state.db().begin_write().await?;
         recheck_open_week(&mut tx, week.id, player.user_id).await?;
         if js::property(&body, "useShield") == Some(&Value::Bool(false)) {
@@ -529,15 +585,27 @@ async fn post_inner(state: &AppState, bytes: &[u8]) -> Result<Response, Failure>
             return Ok(json_ok(&json!({
                 "ok": true,
                 "shieldConfirmed": false,
-                "message": "Đã bỏ xác nhận dùng Shield.",
+                "message": "Đã huỷ đăng ký Khiên.",
             })));
+        }
+        if player.shields < 1 {
+            return Err(ApiError::bad_request("Bạn chưa có Khiên để đăng ký").into());
+        }
+        if resting_user_ids(&mut tx, week.season_id, week.week_number)
+            .await?
+            .contains(&player.user_id)
+        {
+            return Err(ApiError::conflict(
+                "Bạn vừa dùng Khiên ở lần đua trước nên lần này Khiên nghỉ. Lần sau dùng lại được nhé",
+            )
+            .into());
         }
         player::upsert_shield_choice(&mut tx, week.id, player.id, player.user_id).await?;
         tx.commit().await?;
         return Ok(json_ok(&json!({
             "ok": true,
             "shieldConfirmed": true,
-            "message": "Đã xác nhận dùng Shield tuần này.",
+            "message": "Đã đăng ký dùng Khiên. Khoá tuần là biết có suất hay không.",
         })));
     }
 

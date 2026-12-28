@@ -1,5 +1,5 @@
 //! `rerace-week` ("Đua lại", admin only): voids a resolved official race and puts its week back
-//! to `locked` with a fresh race seed, so the host can run the week's race again.
+//! to `locked`, prepared as it was, so the host can run the week's race again.
 //!
 //! Everything the resolve step (T2, `live/resolve.rs`) gave out is taken back in the same
 //! `BEGIN IMMEDIATE` transaction as the admin action:
@@ -13,8 +13,9 @@
 //! - the week's `SeasonPrediction.pointsAwarded` (back to 0);
 //! - the race's QP: one `RACE_VOIDED` ledger row per grant, taking back at most the balance the
 //!   duck still has (the shortfall is logged and answered, never a negative balance);
-//! - the week: `locked`, `raceId`/`recap`/`resolvedAt` cleared, a new seed (the old one appended
-//!   to `previousRaceSeeds`, as `reseed-week`), auto loadouts re-rolled from it.
+//! - the week: `locked`, `raceId`/`recap`/`resolvedAt` cleared. Its card, loadouts, Shield
+//!   requests and preparation seed stay, so the same ducks get the Shield slots; only the race
+//!   seed is new, drawn by the next start.
 //!
 //! The voided race keeps its replay, events and participants (it stays viewable by URL) but no
 //! week points at it any more, so history, the dashboard and balance telemetry skip it. It gets a
@@ -32,17 +33,13 @@ use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::SqliteConnection;
 
-use super::actions::{
-    ActionResult, active_players, bad_request, fail, internal, lookup_id, ok_json,
-    write_auto_loadouts,
-};
-use super::rows::{ActiveSeason, loadouts_for_week, week_by_id};
-use super::seed::{create_race_seed, seed_commit};
+use super::actions::{ActionResult, bad_request, fail, internal, lookup_id, ok_json};
+use super::rows::{ActiveSeason, week_by_id};
+use super::seed::create_race_seed;
 use crate::cosmetics::ids::cuid;
 use crate::cosmetics::js::{property, stringify, truthy};
 use crate::db::DbTime;
 use crate::season3::is_ghost_duck;
-use crate::season3::payload::parse_skipped_player_ids;
 #[cfg(doc)]
 use crate::season3::resolve::apply_scar_economy;
 
@@ -162,8 +159,6 @@ struct Reraced {
     ok: bool,
     week_id: i64,
     voided_race_id: i64,
-    /// `sha256(raceSeed)` of the new seed (D17: never the seed).
-    seed_commit: String,
     restored_players: usize,
     /// QP a duck had already spent and so could not be taken back.
     qp_shortfalls: Vec<QpShortfall>,
@@ -520,30 +515,15 @@ pub async fn rerace_week(
     .execute(&mut *conn)
     .await?;
 
-    // The week: locked again on a new seed (as `reseed-week`).
-    let mut previous: Vec<String> = match week.previous_race_seeds.as_deref() {
-        None | Some("") => Vec::new(),
-        Some(text) => serde_json::from_str(text).map_err(|error| {
-            internal(format!(
-                "SeasonWeek.previousRaceSeeds is not a JSON string array: {error}"
-            ))
-        })?,
-    };
-    if let Some(old_seed) = &week.race_seed {
-        previous.push(old_seed.clone());
-    }
-    let new_seed = create_race_seed();
-    let skipped = parse_skipped_player_ids(week.skipped_player_ids_json.as_deref());
-    let active = active_players(season, &skipped);
-    let existing = loadouts_for_week(conn, week.id).await?;
-    write_auto_loadouts(conn, week.id, &active, &existing, &new_seed).await?;
+    // The week: locked again exactly as it was prepared. Its seed, loadouts, Shield requests and
+    // card stay and the balances are back, so the slots are the same; the start draws a new race
+    // seed.
     sqlx::query(
         r#"UPDATE "SeasonWeek" SET "status" = 'locked', "raceId" = NULL, "recap" = NULL,
-             "resolvedAt" = NULL, "raceSeed" = ?, "previousRaceSeeds" = ?, "updatedAt" = ?
+             "resolvedAt" = NULL, "raceSeed" = COALESCE("raceSeed", ?), "updatedAt" = ?
            WHERE "id" = ?"#,
     )
-    .bind(&new_seed)
-    .bind(serde_json::to_string(&previous).map_err(internal)?)
+    .bind(create_race_seed())
     .bind(now)
     .bind(week.id)
     .execute(&mut *conn)
@@ -558,15 +538,12 @@ pub async fn rerace_week(
         restored_players = restores.len(),
         king_before = ?king_before,
         qp_shortfalls = qp_shortfalls.len(),
-        old_seed_commit = %week.race_seed.as_deref().map(seed_commit).unwrap_or_default(),
-        new_seed_commit = %seed_commit(&new_seed),
         "Season 3 race voided; week re-locked for a re-race"
     );
     Ok(ok_json(&Reraced {
         ok: true,
         week_id: week.id,
         voided_race_id: race_id,
-        seed_commit: seed_commit(&new_seed),
         restored_players: restores.len(),
         qp_shortfalls,
     }))

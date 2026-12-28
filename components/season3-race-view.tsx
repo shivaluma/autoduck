@@ -195,6 +195,8 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
 
   const appearanceById = new Map(racePlayers.map((player) => [player.playerId, player.appearance]))
   const podium = officialRanking.slice(0, 3)
+  // The server names them only once the race runs.
+  const shieldNames = officialRanking.filter((player) => player.usedShield).map((player) => player.displayName ?? player.name)
 
   return <main className="mx-auto min-h-screen max-w-5xl space-y-6 px-3 pb-16 pt-3 text-white sm:px-6">
     <header className="sticky top-2 z-30 flex items-center gap-3 rounded-[22px] border-[3px] border-[var(--gx-ink)] bg-[linear-gradient(180deg,rgba(43,31,92,.96),rgba(27,19,58,.96))] px-3 py-2 shadow-[0_6px_0_var(--gx-ink)] backdrop-blur sm:px-4">
@@ -249,6 +251,7 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
       <div className="gx-panel flex items-center gap-4 px-5 py-4" data-tone="mint">
         <UiIcon name="flag" size={44} className="gx-float" />
         <div><div className="gx-title text-3xl">Cuộc đua đang diễn ra!</div><p className="text-sm text-white/75">Bảng xếp hạng và diễn biến cập nhật trực tiếp.</p></div>
+        {shieldNames.length > 0 && <span className="gx-chip ml-auto pl-2"><UiIcon name="shield" size={22} />Có Khiên: {shieldNames.join(', ')}</span>}
       </div>
 
       {race.engine && liveSource ? (
