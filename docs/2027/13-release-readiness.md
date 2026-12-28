@@ -1,8 +1,11 @@
 # Release readiness
 
-State on 2026-12-28 (a Monday): **built, verified locally, committed locally, not pushed, not deployed.**
-Monday is race day and a push to `main` is a production release (CLAUDE.md, D28), so the release is a
-Tuesday job for a person, or for an agent that is told to do it.
+State: **live in production since Tuesday 2026-12-29, 02:12 ICT**, commit `d2605f1`. Checked after the deploy:
+clean boot, row counts of all 38 tables identical, the same engine build id in the server and the served WASM,
+race 261 (S3.17) replays, the rules page lists the ten events and the Shield rules. Backup taken first:
+`autoduck-pre-s318-20261228T190448Z.db`, on the host and off it. Still open from §3: the lab race and the TEST
+race on the host's setup (step 7). GitHub CI did not check this release: `ci.yml` has not parsed since at least
+2026-11-11 (an unquoted `: ` in the docker job's name), so the gates of step 2 ran locally.
 
 ## 1. What ships
 
@@ -101,4 +104,4 @@ kinds and a beat type the old client does not know). That path was not run. If a
 | Performance measured | measured as a comparison; absolute frame rate on the target setup **open** |
 | Critical review findings resolved | done |
 | Documentation matches the implementation | done (`04`–`16`, `docs/balance/S3.18.md`) |
-| Ready for a human to review and release | yes; not released |
+| Ready for a human to review and release | released 2026-12-29 |

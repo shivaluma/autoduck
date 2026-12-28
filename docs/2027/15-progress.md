@@ -1,7 +1,7 @@
 # ĐUA DZỊT 2027 — progress log
 
-Working state for whoever resumes this (a person or an agent). Updated 2026-12-28 (Monday, ICT), end of the
-working session.
+Working state for whoever resumes this (a person or an agent). Updated 2026-12-29 (ICT), after the
+release.
 
 ## Scope
 
@@ -14,8 +14,7 @@ result before the race). The owner fixed 2 slots and delegated the rest; built: 
 ## Hard rules
 
 - **No push to `main` on a Monday** (every push is a production release, the weekly race runs on Mondays).
-  The work is committed locally; push and deploy on Tuesday or later, DB backup first
-  (`autoduck backup --force`), deploy through the Dokploy MCP. Steps: `13-release-readiness.md` §3.
+  Push and deploy on Tuesday or later, DB backup first (`autoduck backup --force`), deploy through the Dokploy MCP. Steps: `13-release-readiness.md` §3.
 - No production data was read or written. Everything ran on a scratch DB outside the repo.
 - pnpm only; cargo with `env SQLX_OFFLINE=true`; never `--workspace --all-features` for the server.
 - Browser runs and heavy cargo or simulation jobs must not run at the same time on a laptop: page loads time
@@ -35,14 +34,14 @@ result before the race). The owner fixed 2 slots and delegated the rest; built: 
 | Peer reviews (engine, engine verify, browser) | `11` §4 | every accepted finding fixed |
 | Shield research and three leak fixes | `16`, `crates/server` | season model, peer design review, peer review of the diff |
 | Shield slots, rest, race seed drawn at the start | `season3/shield_slots.rs`, `live/start.rs`, `live/race.rs`, player, host, race and rules pages | 263 server tests, 146 web tests, a rendered week on a scratch DB, peer review and verify |
-| Release notes and steps | `13` | not released |
+| Release notes and steps | `13` | live since 2026-12-29 (`d2605f1`) |
 
 Engine build id of the final engine: `62fed3b3ad6bcd38672cdb303a907c9053640af82363ffabbb917096a1fd5d4e`
 (native and WASM).
 
 ## Open
 
-1. **Push and deploy** (Tuesday): `13` §3.
+1. Done 2026-12-29: push and deploy. Left of `13` §3: one lab race, and step 7 before Monday 2027-01-04.
 2. **Watch one TEST race on the host's real setup** with Teams sharing the window: `13` §3 step 7. Frame rate
    there is the one thing not measured.
 3. Tell the players about the Shield rules before the first week that uses them (text in `16` §1).
