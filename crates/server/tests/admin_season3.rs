@@ -12,7 +12,7 @@ use std::path::Path;
 
 use autoduck_server::db::{Db, DbTime};
 use autoduck_server::http::{self, AppState};
-use autoduck_server::season3::loadout::auto_loadout_json;
+use autoduck_server::season3::loadout::{auto_loadout_json, parse_item_ids};
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use http_body_util::BodyExt;
@@ -309,7 +309,9 @@ async fn season_lifecycle() {
     let (status, locked) = post(&f, json!({ "action": "lock" })).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(locked["week"]["status"], "locked");
-    let seed = locked["week"]["raceSeed"].as_str().unwrap().to_owned();
+    // The answer never carries the seed (D17): read it from the DB.
+    common::assert_no_seed_keys("lock", &locked);
+    let seed = week_seed(&f, week_id).await.unwrap();
     assert_eq!(seed.len(), 64);
     assert_eq!(
         scalar::<i64>(
@@ -344,8 +346,11 @@ async fn season_lifecycle() {
     );
     let (status, unlocked) = post(&f, json!({ "action": "unlock" })).await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(unlocked["week"]["status"], "open");
     assert_eq!(unlocked["week"]["predictionsLockedAt"], Value::Null);
-    assert_eq!(unlocked["week"]["raceSeed"], seed.as_str());
+    // Prep is open again: the seed `lock` drew is gone (the next `lock` draws a new one).
+    common::assert_no_seed_keys("unlock", &unlocked);
+    assert_eq!(week_seed(&f, week_id).await, None);
 
     // open-week / extend-season
     assert_eq!(
@@ -414,15 +419,327 @@ async fn season_lifecycle() {
     );
 }
 
-/// A season with week 1 locked, as `lock` leaves it.
+/// `SeasonWeek.raceSeed` as stored (no answer carries it).
+async fn week_seed(f: &Fixture, week_id: i64) -> Option<String> {
+    scalar(
+        f,
+        &format!(r#"SELECT "raceSeed" FROM "SeasonWeek" WHERE "id" = {week_id}"#),
+    )
+    .await
+}
+
+/// The stored loadout of `user_id` this week: `(itemIdsJson, status)`.
+async fn stored_loadout(f: &Fixture, week_id: i64, user_id: i64) -> (String, String) {
+    sqlx::query_as(
+        r#"SELECT "itemIdsJson", "status" FROM "SeasonLoadout" WHERE "weekId" = ? AND "userId" = ?"#,
+    )
+    .bind(week_id)
+    .bind(user_id)
+    .fetch_one(&f.db.reader)
+    .await
+    .unwrap()
+}
+
+/// A season with week 1 locked, as `lock` leaves it. Returns the week id and its race seed.
 async fn locked_season(f: &Fixture) -> (i64, String) {
     let (_, created) = post(f, json!({ "action": "create-season" })).await;
     let week_id = created["weekId"].as_i64().unwrap();
-    let (_, locked) = post(f, json!({ "action": "lock" })).await;
-    (
-        week_id,
-        locked["week"]["raceSeed"].as_str().unwrap().to_owned(),
+    let (status, locked) = post(f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    (week_id, week_seed(f, week_id).await.unwrap())
+}
+
+/// `unlock` drops the race seed, so prep never re-opens on a seed that is already fixed: the
+/// next `lock` draws a new one and re-rolls every `auto` loadout from it.
+#[tokio::test]
+async fn unlock_drops_the_seed_and_relock_rerolls_auto_loadouts() {
+    let f = fixture().await;
+    let (_, created) = post(&f, json!({ "action": "create-season" })).await;
+    let week_id = created["weekId"].as_i64().unwrap();
+    // Bình picked his own loadout during prep: `lock` never touches a `ready` row.
+    let ready_items = r#"["NITRO","BANANA"]"#;
+    exec(
+        &f,
+        &format!(
+            r#"INSERT INTO "SeasonLoadout" ("weekId", "seasonPlayerId", "userId", "itemIdsJson", "status", "createdAt", "updatedAt")
+               SELECT {week_id}, "id", "userId", '{ready_items}', 'ready', 0, 0 FROM "SeasonPlayer" WHERE "userId" = 2"#
+        ),
     )
+    .await;
+    let auto_users = [1_i64, 3, 4];
+    let auto_items = |seed: &str, user_id: i64| -> Vec<race_protocol::ids::RaceItemId> {
+        race_core::loadout::select_auto_loadout(seed, &user_id.to_string()).to_vec()
+    };
+
+    let (status, locked) = post(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let seed_a = week_seed(&f, week_id).await.unwrap();
+    for user_id in auto_users {
+        let (items, status) = stored_loadout(&f, week_id, user_id).await;
+        assert_eq!(status, "auto");
+        assert_eq!(
+            parse_item_ids(&items).unwrap(),
+            auto_items(&seed_a, user_id)
+        );
+    }
+
+    let (status, unlocked) = post(&f, json!({ "action": "unlock" })).await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    assert_eq!(unlocked["week"]["status"], "open");
+    let (week_status, seed, previous): (String, Option<String>, Option<String>) = sqlx::query_as(
+        r#"SELECT "status", "raceSeed", "previousRaceSeeds" FROM "SeasonWeek" WHERE "id" = ?"#,
+    )
+    .bind(week_id)
+    .fetch_one(&f.db.reader)
+    .await
+    .unwrap();
+    // No official race ran with seed A: nothing to remember.
+    assert_eq!((week_status.as_str(), seed, previous), ("open", None, None));
+    // The automatic loadouts of seed A are gone with it (the prep page would show them as this
+    // week's equipment); Bình's own choice stays.
+    assert_eq!(
+        scalar::<i64>(&f, r#"SELECT COUNT(*) FROM "SeasonLoadout""#).await,
+        1
+    );
+    assert_eq!(
+        stored_loadout(&f, week_id, 2).await,
+        (ready_items.to_owned(), "ready".to_owned())
+    );
+
+    let (status, relocked) = post(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{relocked}");
+    let seed_b = week_seed(&f, week_id).await.unwrap();
+    assert_eq!(seed_b.len(), 64);
+    assert_ne!(seed_b, seed_a);
+    // Every `auto` row follows seed B: none of the first lock's rows survived with A's items,
+    // so what `start-race` derives from the week's seed is what is stored.
+    for user_id in auto_users {
+        let (items, status) = stored_loadout(&f, week_id, user_id).await;
+        assert_eq!(status, "auto");
+        assert_eq!(
+            parse_item_ids(&items).unwrap(),
+            auto_items(&seed_b, user_id)
+        );
+        assert_eq!(items, auto_loadout_json(&seed_b, user_id));
+    }
+    assert_eq!(
+        stored_loadout(&f, week_id, 2).await,
+        (ready_items.to_owned(), "ready".to_owned())
+    );
+    assert_eq!(
+        scalar::<i64>(&f, r#"SELECT COUNT(*) FROM "SeasonLoadout""#).await,
+        4
+    );
+
+    // A seed an official race ran with is remembered when `unlock` drops it (as `reseed-week`
+    // and `rerace-week` do): here the race failed while RACING, so seed B is public.
+    let now = DbTime::now().to_db_string();
+    exec(
+        &f,
+        &format!(
+            r#"INSERT INTO "Race" ("id", "status", "createdAt", "isTest", "engineState", "raceSeed")
+               VALUES (20, 'failed', '{now}', 0, 'RACING', '{seed_b}')"#
+        ),
+    )
+    .await;
+    let (status, unlocked) = post(&f, json!({ "action": "unlock", "weekId": week_id })).await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    assert_eq!(week_seed(&f, week_id).await, None);
+    let previous: String = scalar(&f, r#"SELECT "previousRaceSeeds" FROM "SeasonWeek""#).await;
+    assert_eq!(previous, serde_json::to_string(&[&seed_b]).unwrap());
+    let (status, relocked) = post(&f, json!({ "action": "lock", "weekId": week_id })).await;
+    assert_eq!(status, StatusCode::OK, "{relocked}");
+    let seed_c = week_seed(&f, week_id).await.unwrap();
+    assert!(seed_c != seed_a && seed_c != seed_b);
+    // The failed race ran with B, not with the week's seed: nothing to re-seed.
+    assert_eq!(
+        post(&f, json!({ "action": "reseed-week", "weekId": week_id }))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    // A second unlock keeps the list (seed C never raced).
+    let (status, unlocked) = post(&f, json!({ "action": "unlock" })).await;
+    assert_eq!(status, StatusCode::OK, "{unlocked}");
+    assert_eq!(unlocked["week"]["status"], "open");
+    assert_eq!(week_seed(&f, week_id).await, None);
+    let previous: String = scalar(&f, r#"SELECT "previousRaceSeeds" FROM "SeasonWeek""#).await;
+    assert_eq!(previous, serde_json::to_string(&[&seed_b]).unwrap());
+}
+
+/// A week that an older build re-opened still holds the seed of its first lock while `open`
+/// (the old `unlock` kept it). `lock` must not reuse it: the host saw it, and prep was open.
+#[tokio::test]
+async fn lock_never_reuses_a_seed_left_on_an_open_week() {
+    let f = fixture().await;
+    let (_, created) = post(&f, json!({ "action": "create-season" })).await;
+    let week_id = created["weekId"].as_i64().unwrap();
+    let legacy = "ab".repeat(32);
+    exec(
+        &f,
+        &format!(r#"UPDATE "SeasonWeek" SET "raceSeed" = '{legacy}' WHERE "id" = {week_id}"#),
+    )
+    .await;
+    let (status, locked) = post(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let seed = week_seed(&f, week_id).await.unwrap();
+    assert_eq!(seed.len(), 64);
+    assert_ne!(seed, legacy);
+    // No official race ran with the legacy seed: nothing to remember.
+    assert_eq!(
+        scalar::<Option<String>>(&f, r#"SELECT "previousRaceSeeds" FROM "SeasonWeek""#).await,
+        None
+    );
+    for user_id in [1_i64, 2, 3, 4] {
+        let (items, status) = stored_loadout(&f, week_id, user_id).await;
+        assert_eq!(status, "auto");
+        assert_eq!(items, auto_loadout_json(&seed, user_id));
+    }
+
+    // The same state after a race that failed while RACING on the legacy seed: it is public,
+    // so it is remembered when the lock replaces it.
+    exec(
+        &f,
+        &format!(
+            r#"UPDATE "SeasonWeek" SET "status" = 'open', "raceSeed" = '{legacy}' WHERE "id" = {week_id}"#
+        ),
+    )
+    .await;
+    let now = DbTime::now().to_db_string();
+    exec(
+        &f,
+        &format!(
+            r#"INSERT INTO "Race" ("id", "status", "createdAt", "isTest", "engineState", "raceSeed")
+               VALUES (21, 'failed', '{now}', 0, 'RACING', '{legacy}')"#
+        ),
+    )
+    .await;
+    let (status, locked) = post(&f, json!({ "action": "lock" })).await;
+    assert_eq!(status, StatusCode::OK, "{locked}");
+    let second = week_seed(&f, week_id).await.unwrap();
+    assert!(second != legacy && second != seed);
+    let previous: String = scalar(&f, r#"SELECT "previousRaceSeeds" FROM "SeasonWeek""#).await;
+    assert_eq!(previous, serde_json::to_string(&[&legacy]).unwrap());
+}
+
+/// D17: no admin answer carries `raceSeed`, `previousRaceSeeds` or `chaosSeed`, at any depth,
+/// and none carries a stored seed under another name.
+#[tokio::test]
+async fn admin_answers_never_carry_a_seed() {
+    let f = fixture().await;
+    let mut answers: Vec<(String, Value)> = Vec::new();
+    // Every seed the DB held after any step: `unlock` and `set-chaos` throw seeds away, and an
+    // answer must not carry those either, under any key.
+    let seeds: std::cell::RefCell<std::collections::BTreeSet<String>> =
+        std::cell::RefCell::default();
+    let note_seeds = async || {
+        let rows: Vec<(Option<String>, Option<String>, Option<String>)> = sqlx::query_as(
+            r#"SELECT "raceSeed", "chaosSeed", "previousRaceSeeds" FROM "SeasonWeek""#,
+        )
+        .fetch_all(&f.db.reader)
+        .await
+        .unwrap();
+        let mut seeds = seeds.borrow_mut();
+        for (race_seed, chaos_seed, previous) in rows {
+            seeds.extend(race_seed);
+            seeds.extend(chaos_seed);
+            if let Some(previous) = previous {
+                seeds.extend(serde_json::from_str::<Vec<String>>(&previous).unwrap());
+            }
+        }
+    };
+    let call = async |answers: &mut Vec<(String, Value)>, body: Value| -> Value {
+        let (status, answer) = post(&f, body.clone()).await;
+        assert!(status.is_success(), "{body} → {status} {answer}");
+        answers.push((body.to_string(), answer.clone()));
+        note_seeds().await;
+        answer
+    };
+    let created = call(&mut answers, json!({ "action": "create-season" })).await;
+    let week_id = created["weekId"].as_i64().unwrap();
+    for body in [
+        json!({ "action": "toggle-skip", "weekId": week_id, "userId": 3 }),
+        json!({ "action": "toggle-skip", "weekId": week_id, "userId": 3 }),
+        json!({ "action": "set-chaos", "weekId": week_id }),
+        json!({ "action": "set-chaos", "weekId": week_id, "chaosType": "BOUNTY_HUNT", "targetUserId": 2 }),
+        json!({ "action": "lock" }),
+        json!({ "action": "set-chaos", "weekId": week_id, "chaosType": "DUO", "groups": [[1, 2]] }),
+        json!({ "action": "unlock" }),
+        json!({ "action": "lock", "weekId": week_id }),
+    ] {
+        call(&mut answers, body).await;
+    }
+    // reseed-week: the week's race failed while RACING.
+    let seed = week_seed(&f, week_id).await.unwrap();
+    let now = DbTime::now().to_db_string();
+    exec(
+        &f,
+        &format!(
+            r#"INSERT INTO "Race" ("id", "status", "createdAt", "isTest", "engineState", "raceSeed")
+               VALUES (30, 'failed', '{now}', 0, 'RACING', '{seed}')"#
+        ),
+    )
+    .await;
+    call(
+        &mut answers,
+        json!({ "action": "reseed-week", "weekId": week_id }),
+    )
+    .await;
+    for uri in [PATH.to_owned(), format!("{PATH}?report=ops")] {
+        let (status, answer) = get(&f, &uri).await;
+        assert_eq!(status, StatusCode::OK, "{uri}");
+        answers.push((format!("GET {uri}"), answer));
+    }
+    // open-week needs the current week resolved (rerace-week is covered in tests/live.rs, where
+    // a race can run).
+    exec(&f, r#"UPDATE "SeasonWeek" SET "status" = 'resolved'"#).await;
+    let opened = call(&mut answers, json!({ "action": "open-week" })).await;
+    call(&mut answers, json!({ "action": "extend-season" })).await;
+    call(&mut answers, json!({ "action": "end-season" })).await;
+
+    // Three race seeds of week 1 (two locks and a re-seed) and the Chaos seeds of every draw.
+    note_seeds().await;
+    let seeds = seeds.into_inner();
+    assert!(seeds.len() >= 6, "{seeds:?}");
+    assert_eq!(answers.len(), 15);
+    for (what, answer) in &answers {
+        common::assert_no_seed_keys(what, answer);
+        let text = answer.to_string();
+        for seed in &seeds {
+            assert!(
+                !text.contains(seed.as_str()),
+                "{what} carries a seed: {text}"
+            );
+        }
+    }
+
+    // The `week` object is an allowlist: a new column reaches the answer only on purpose.
+    assert_eq!(
+        opened["week"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect::<Vec<_>>(),
+        [
+            "id",
+            "seasonId",
+            "weekNumber",
+            "status",
+            "chaosType",
+            "chaosTargetUserId",
+            "chaosTargetUserId2",
+            "chaosPayload",
+            "chaosRevealedAt",
+            "predictionsLockedAt",
+            "raceId",
+            "recap",
+            "resolvedAt",
+            "skippedPlayerIdsJson",
+            "createdAt",
+            "updatedAt",
+        ]
+    );
 }
 
 #[tokio::test]

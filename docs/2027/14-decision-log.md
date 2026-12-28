@@ -27,7 +27,7 @@ and `race-cli balance fairness` on 8-duck lobbies unless noted; raw output is in
 | D20 | The view never trusts the stream: unknown kinds and beats are ignored, beats are idempotent, a seek resets every transient | Assume the server and the client are the same version | A browser tab can be older than the server (a deploy during the week) and a reconnect can repeat or skip events (peer review RACE-01…06) |
 | D21 | The incident report says nothing about "entering the losing group" under group cards | Evaluate the card on every sample | Under DUO and CONSTRUCTORS the losing group depends on the whole standings at that moment; a sentence built from the final losers would be invented (RACE-08) |
 | D22 | Frame rate is reported as a comparison with S3.17, not as an absolute | Quote the headless numbers as the product's frame rate | The only machine was busy and the browser headless; the comparison is valid under those conditions, the absolute is not |
-| D23 | Shield rules are proposed, not shipped; three seed and secrecy leaks that need no rule change are closed | Ship slots and the cooldown now | They change who gets a Scar in the middle of a season and four choices belong to the owner (`16-shield-mechanics.md`) |
+| D23 | Shield rules are proposed, not shipped; three seed and secrecy leaks that need no rule change are closed | Ship slots and the cooldown now | They change who gets a Scar in the middle of a season and five choices belong to the owner (`16-shield-mechanics.md`) |
 
 ## Rejected ideas
 

@@ -498,7 +498,7 @@ for the server:
 
 | Main commit | Server change |
 |---|---|
-| `ea1dc1e` `SeasonWeek.previousRaceSeeds` (0.8) | Baseline regenerated (one column). `SeasonWeekRow` gains the field; every admin `week` object now carries it. `reseed-week` reads it from the row; the `needs schema 0.8` 409 is gone. A DB without the column fails the verifier (missing column, fatal) as for any other 0.8 column. |
+| `ea1dc1e` `SeasonWeek.previousRaceSeeds` (0.8) | Baseline regenerated (one column). `SeasonWeekRow` gains the field; every admin `week` object now carries it (no longer: since 2026-12-28 admin answers carry no seed, and `unlock` drops the week's seed, see `docs/2027/16-shield-mechanics.md` §8). `reseed-week` reads it from the row; the `needs schema 0.8` 409 is gone. A DB without the column fails the verifier (missing column, fatal) as for any other 0.8 column. |
 | `cc36a26` `lib/test-ids.ts` on main | `docs/rewrite/patches/main-test-ids.patch` shrinks to the stage-B delta: 3 files (`lib/test-ids.ts` `randomSeedHex`/`chaosClockMs` + seeds stream, `lib/racing/audit.ts`, `app/api/admin/season3/route.ts`). Applies to `8c0be4f`; TS `test-ids`, `replay-track` and `season3` tests pass with it (32/32). |
 | `854f8d7` grant-all fix | `admin/cosmetics` `grant-all` ported: every missing target inserted (`ON CONFLICT DO NOTHING`, source `ADMIN_GRANT_ALL`), `GRANT_ALL_COSMETICS` event `{"count","slot"}`, answer `{ok, count}` (count = all targets). |
 | `8c0be4f` canonical race ids | `parse_race_id` is now `parseRaceIdParam`: only `/^[1-9][0-9]*$/`; above 2^31 − 1 → 404 (detail: `Race not found`; track: `No replay track for this race`). Goldens regenerated (+10 id cases). |

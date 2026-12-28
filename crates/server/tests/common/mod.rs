@@ -122,3 +122,36 @@ pub async fn dev_db_copy(dir: &Path) -> Option<PathBuf> {
     conn.close().await.unwrap();
     Some(target)
 }
+
+/// `SeasonWeek` columns no admin answer may carry (D17): the outcome of a race depends only on
+/// its seed and config, and the engine ships to every browser.
+pub const SEED_KEYS: [&str; 3] = ["raceSeed", "previousRaceSeeds", "chaosSeed"];
+
+/// Walks `value` and fails when a key in [`SEED_KEYS`] appears at any depth.
+///
+/// # Panics
+/// When one does (`what` names the answer).
+// Test code reading an HTTP answer, not the engine: the D4(b) type ban does not apply.
+#[allow(clippy::disallowed_types)]
+pub fn assert_no_seed_keys(what: &str, value: &serde_json::Value) {
+    fn walk(what: &str, path: &str, value: &serde_json::Value) {
+        match value {
+            serde_json::Value::Object(map) => {
+                for (key, child) in map {
+                    assert!(
+                        !SEED_KEYS.contains(&key.as_str()),
+                        "{what}: the answer carries `{path}.{key}`"
+                    );
+                    walk(what, &format!("{path}.{key}"), child);
+                }
+            }
+            serde_json::Value::Array(items) => {
+                for (index, child) in items.iter().enumerate() {
+                    walk(what, &format!("{path}[{index}]"), child);
+                }
+            }
+            _ => {}
+        }
+    }
+    walk(what, "$", value);
+}

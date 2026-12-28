@@ -22,9 +22,11 @@ pub const WEEK_COLUMNS: &str = r#""SeasonWeek"."id", "SeasonWeek"."seasonId", "S
 
 /// A `SeasonWeek` row (every scalar field in schema order, `previousRaceSeeds` included since
 /// schema 0.8).
-#[derive(Debug, Clone, FromRow, Serialize)]
+///
+/// Not `Serialize` on purpose: the row holds `raceSeed`, `previousRaceSeeds` and `chaosSeed`,
+/// which no API answer may carry (D17). Answers use [`AdminWeek`].
+#[derive(Debug, Clone, FromRow)]
 #[sqlx(rename_all = "camelCase")]
-#[serde(rename_all = "camelCase")]
 pub struct SeasonWeekRow {
     pub id: i64,
     pub season_id: i64,
@@ -45,6 +47,79 @@ pub struct SeasonWeekRow {
     pub previous_race_seeds: Option<String>,
     pub created_at: DbTime,
     pub updated_at: DbTime,
+}
+
+/// The `week` object of an admin answer: an explicit allowlist of [`SeasonWeekRow`] fields.
+///
+/// D17: API DTOs never carry a seed. The race outcome depends only on seed and config and the
+/// engine ships to every browser, so `raceSeed` and `previousRaceSeeds` are left out; `chaosSeed`
+/// (the Chaos draw stream, which `toggle-skip` redraws from) is left out too. A new
+/// `SeasonWeek` column reaches the answer only when it is added here.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminWeek {
+    pub id: i64,
+    pub season_id: i64,
+    pub week_number: i64,
+    pub status: String,
+    pub chaos_type: String,
+    pub chaos_target_user_id: Option<i64>,
+    pub chaos_target_user_id2: Option<i64>,
+    pub chaos_payload: Option<String>,
+    pub chaos_revealed_at: DbTime,
+    pub predictions_locked_at: Option<DbTime>,
+    pub race_id: Option<i64>,
+    pub recap: Option<String>,
+    pub resolved_at: Option<DbTime>,
+    pub skipped_player_ids_json: Option<String>,
+    pub created_at: DbTime,
+    pub updated_at: DbTime,
+}
+
+impl From<SeasonWeekRow> for AdminWeek {
+    fn from(row: SeasonWeekRow) -> Self {
+        // Destructured in full, so a new row field fails to compile here until someone decides
+        // whether the answer may carry it.
+        let SeasonWeekRow {
+            id,
+            season_id,
+            week_number,
+            status,
+            chaos_type,
+            chaos_target_user_id,
+            chaos_target_user_id2,
+            chaos_payload,
+            chaos_revealed_at,
+            predictions_locked_at,
+            race_id,
+            recap,
+            resolved_at,
+            race_seed: _,
+            chaos_seed: _,
+            skipped_player_ids_json,
+            previous_race_seeds: _,
+            created_at,
+            updated_at,
+        } = row;
+        Self {
+            id,
+            season_id,
+            week_number,
+            status,
+            chaos_type,
+            chaos_target_user_id,
+            chaos_target_user_id2,
+            chaos_payload,
+            chaos_revealed_at,
+            predictions_locked_at,
+            race_id,
+            recap,
+            resolved_at,
+            skipped_player_ids_json,
+            created_at,
+            updated_at,
+        }
+    }
 }
 
 pub const REWARD_COLUMNS: &str = r#""SeasonReward"."id", "SeasonReward"."seasonId", "SeasonReward"."key", "SeasonReward"."name", "SeasonReward"."cost", "SeasonReward"."stock", "SeasonReward"."active", "SeasonReward"."createdAt""#;

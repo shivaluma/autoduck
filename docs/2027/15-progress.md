@@ -44,7 +44,7 @@ Engine build id of the final engine: `62fed3b3ad6bcd38672cdb303a907c9053640af823
 1. **Push and deploy** (Tuesday): `13` §3.
 2. **Watch one TEST race on the host's real setup** with Teams sharing the window: `13` §3 step 7. Frame rate
    there is the one thing not measured.
-3. **Shield rules**: four owner decisions in `16` §9, then build §4–§5 (acceptance tests listed in §10).
+3. **Shield rules**: five owner decisions in `16` §9, then build §4–§5 (acceptance tests listed in §10).
 4. Listen to the new sound cue against the music.
 5. After four official weeks: `race-cli balance mixed` again (SPEED builds drifted down slightly) and ask the
    team which events they would drop.

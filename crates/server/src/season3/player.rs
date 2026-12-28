@@ -21,10 +21,10 @@ use crate::db::DbTime;
 
 pub const WEEK_COLUMNS: &str = r#""id", "seasonId", "weekNumber", "status", "chaosType", "chaosTargetUserId", "chaosTargetUserId2", "chaosPayload", "chaosRevealedAt", "predictionsLockedAt", "raceId", "recap", "resolvedAt", "raceSeed", "chaosSeed", "skippedPlayerIdsJson", "previousRaceSeeds", "createdAt", "updatedAt""#;
 
-/// A `SeasonWeek` row (every scalar field, schema order).
-#[derive(Debug, Clone, FromRow, Serialize)]
+/// A `SeasonWeek` row (every scalar field, schema order). Not `Serialize` on purpose: it holds
+/// the race and Chaos seeds, which no API answer may carry (D17).
+#[derive(Debug, Clone, FromRow)]
 #[sqlx(rename_all = "camelCase")]
-#[serde(rename_all = "camelCase")]
 pub struct SeasonWeekRow {
     pub id: i64,
     pub season_id: i64,
