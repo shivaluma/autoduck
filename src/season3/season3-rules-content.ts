@@ -327,7 +327,10 @@ export const HAZARDS_LIST = [
   },
 ] as const
 
-/** River events (engine S3.17): keep in step with `crates/race-core/src/sim/river.rs` (`river_balance`). */
+/**
+ * River events (engine S3.17, plus the six of the 2027 edition, S3.18): keep in step with
+ * `crates/race-core/src/sim/river.rs` (`river_balance`) and docs/2027/06-race-mechanics.md.
+ */
 export const RIVER_EVENTS_LIST = [
   {
     id: 'FLASH_FLOOD',
@@ -356,6 +359,48 @@ export const RIVER_EVENTS_LIST = [
     icon: '🍞',
     name: 'Mưa bánh mì',
     effect: 'Nửa sau đoàn đua lao vào ăn và bứt tốc 3s: vịt chót +13%, giảm dần về 0 ở giữa đoàn.',
+  },
+  {
+    id: 'CROCODILE',
+    iconKey: 'river-crocodile',
+    icon: '🐊',
+    name: 'Cá sấu săn mồi',
+    effect: 'Trong 3.5s cá sấu đuổi theo đoàn đua. Vịt đang bét bảng hoảng loạn bơi nhanh +14%, vịt áp chót +7%. Thứ hạng được xét lại liên tục: bét bảng đổi chủ thì cá sấu đổi mồi.',
+  },
+  {
+    id: 'MOTHER_DUCK',
+    iconKey: 'river-mother-duck',
+    icon: '🦆',
+    name: 'Vịt Mẹ điểm danh',
+    effect: 'Trong 3s cả đàn xếp hàng đôi theo Vịt Mẹ. Vịt Mẹ không đổi thứ tự của ai (item thì vẫn trúng như thường), nhưng khoảng cách giữa các vịt dồn lại còn khoảng một nửa: vịt phía trước bơi chậm lại, vịt phía sau đuổi lên. Vịt Mẹ rời đi là cả đàn bung nước rút từ cự ly gần.',
+  },
+  {
+    id: 'TICKET_P0',
+    iconKey: 'river-ticket-p0',
+    icon: '🎫',
+    name: 'Ticket P0',
+    effect: 'Chỉ có ở giữa chặng. Một vịt ngẫu nhiên nhận ticket P0 (hai vịt nếu race có từ 10 vịt), được báo tên trước 2.5s. Vịt cầm ticket bơi nhanh +10% và lao vào vịt gần nhất: chạm được là ticket sang tên (mỗi lần cách nhau 0.6s). Hết SLA 6s, ai còn cầm thì ngồi lại fix bug: còn 40% tốc độ trong 1.5s.',
+  },
+  {
+    id: 'QUACKEN',
+    iconKey: 'river-quacken',
+    icon: '🐙',
+    name: 'Thủy quái Quắc-Ken',
+    effect: 'Chỉ có ở giữa chặng. Xúc tu nhắm ngẫu nhiên khoảng một phần ba đàn (ít nhất 2 vịt), báo tên trước 2.5s. Mỗi vịt bị tóm hoặc được quăng lên trước (tốc độ ×1.5), hoặc bị đập dúi xuống (còn 55%) trong 1.5s. Tỉ lệ 50/50, quyết định bởi seed của race.',
+  },
+  {
+    id: 'UFO',
+    iconKey: 'river-ufo',
+    icon: '🛸',
+    name: 'Đĩa bay',
+    effect: 'Chỉ có ở giữa chặng. Đĩa bay bốc một con vịt ngẫu nhiên và con cách nó một phần tư đàn trên bảng xếp hạng (2 hạng khi có 8 vịt), báo tên trước 2.5s; race từ 10 vịt thì bốc hai cặp. Sau 1.4s hai vịt trong cặp được thả xuống đổi chỗ cho nhau: cả vị trí trên đường đua lẫn làn bơi.',
+  },
+  {
+    id: 'ROLLBACK',
+    iconKey: 'river-rollback',
+    icon: '⏪',
+    name: 'Rollback production',
+    effect: 'Hiếm, chỉ có ở giữa chặng. Sự cố production: trong 1s cả dòng sông tua ngược, mọi vịt quay về đúng vị trí của mình 3s trước đó. Item đã dùng không được hoàn lại.',
   },
 ] as const
 

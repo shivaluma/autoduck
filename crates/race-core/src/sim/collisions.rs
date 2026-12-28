@@ -7,8 +7,8 @@ use alloc::vec::Vec;
 
 use race_protocol::events::{EmptyMeta, EventKind};
 
+use super::duck_order_cmp;
 use super::events::Emitter;
-use super::id_cmp;
 use super::state::DuckPhysicsState;
 use crate::config::core_balance;
 use crate::items::config::item_balance;
@@ -31,10 +31,7 @@ pub fn resolve_collisions(
         .filter(|&index| !ducks[index].finished)
         .collect();
     v8_sort_by(&mut active, |&left, &right| {
-        id_cmp(
-            ducks[left].player_id.as_str(),
-            ducks[right].player_id.as_str(),
-        )
+        duck_order_cmp(ducks, left, right)
     });
     // `new Map(active.map((duck) => [duck.playerId, 0]))`, indexed like `active`.
     let mut lateral_delta: Vec<f64> = Vec::from_iter(core::iter::repeat_n(0.0, active.len()));
@@ -54,7 +51,7 @@ pub fn resolve_collisions(
             }
 
             let direction = if left.lateral_offset == right.lateral_offset {
-                if id_cmp(left.player_id.as_str(), right.player_id.as_str()).is_lt() {
+                if duck_order_cmp(ducks, active[left_slot], active[right_slot]).is_lt() {
                     -1.0
                 } else {
                     1.0

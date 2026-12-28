@@ -31,7 +31,7 @@ use super::state::{
 use crate::ghost::ghost_player_ids_from_config;
 use crate::js_sort::v8_sort_by;
 use crate::math::{cmp_f64_js, js_max, js_min, js_round};
-use crate::sim::{DuckPhysicsState, Emitter, IdMap, id_cmp, id_set_has};
+use crate::sim::{DuckPhysicsState, Emitter, IdMap, duck_order_cmp, id_set_has};
 
 /// `Math.round(seconds * tickRate)` as a tick count.
 #[must_use]
@@ -939,9 +939,7 @@ pub fn ticks_f64(ticks: i64) -> f64 {
 #[must_use]
 pub fn ducks_by_player_id(ducks: &[DuckPhysicsState]) -> Vec<usize> {
     let mut order: Vec<usize> = (0..ducks.len()).collect();
-    v8_sort_by(&mut order, |&a, &b| {
-        id_cmp(ducks[a].player_id.as_str(), ducks[b].player_id.as_str())
-    });
+    v8_sort_by(&mut order, |&a, &b| duck_order_cmp(ducks, a, b));
     order
 }
 
@@ -963,7 +961,7 @@ fn update_slipstream_tracking(
             .collect();
         v8_sort_by(&mut candidates, |&a, &b| {
             cmp_f64_js(ducks[a].progress, ducks[b].progress)
-                .then_with(|| id_cmp(ducks[a].player_id.as_str(), ducks[b].player_id.as_str()))
+                .then_with(|| duck_order_cmp(ducks, a, b))
         });
         let runtime = item_state.runtime_mut(duck.player_id.as_str());
         let Some(&ahead) = candidates.first() else {

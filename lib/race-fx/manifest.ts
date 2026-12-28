@@ -39,6 +39,20 @@ export const RACE_FX_SHEETS = [
   sheet('river-vortex', 16, 16, 208, true),
   sheet('river-gust', 12, 16, 176, true),
   sheet('river-bread', 16, 12, 128, true),
+  // River events of the 2027 edition (engine S3.18, scripts/race-fx/river-art-2027.ts).
+  // Frame counts are 8 or 16 so the baked grid (8 columns) has no empty cells at the end of the loop.
+  sheet('river-croc', 16, 20, 224, true),
+  sheet('river-croc-lurk', 16, 12, 160, true),
+  sheet('river-panic', 8, 12, 112, true),
+  sheet('river-mother', 16, 12, 256, true),
+  sheet('river-heart', 8, 8, 96, true),
+  sheet('river-ticket', 8, 12, 144, true),
+  sheet('river-fixing', 16, 12, 144, true),
+  sheet('river-tentacle', 16, 16, 208, true),
+  sheet('river-quacken-shadow', 16, 8, 224, true),
+  sheet('river-ufo', 16, 16, 208, true),
+  sheet('river-beam', 8, 12, 192, true),
+  sheet('river-rewind', 8, 12, 176, true),
   // One-shot effects
   sheet('explosion', 16, 24, 208, false),
   sheet('splash', 14, 24, 176, false),
@@ -50,6 +64,7 @@ export const RACE_FX_SHEETS = [
   sheet('nitro-ignite', 12, 24, 192, false),
   sheet('slip-stars', 14, 20, 144, false),
   sheet('confetti', 20, 24, 256, false),
+  sheet('river-error-burst', 16, 24, 208, false),
 ] as const satisfies readonly RaceFxSheet[]
 
 export type RaceFxSheetKey = typeof RACE_FX_SHEETS[number]['key']
@@ -60,6 +75,7 @@ export const RACE_FX_ICONS = [
   'homing-rocket', 'banana', 'quack-horn', 'tailwind', 'magnet',
   // River event banners
   'river-flood', 'river-whirlpool', 'river-gust', 'river-bread',
+  'river-crocodile', 'river-mother-duck', 'river-ticket-p0', 'river-quacken', 'river-ufo', 'river-rollback',
 ] as const
 
 export type RaceFxIconKey = typeof RACE_FX_ICONS[number]

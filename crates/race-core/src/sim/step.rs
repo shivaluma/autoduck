@@ -6,11 +6,13 @@ use race_protocol::events::{BoostGatePassedMeta, DuckFinishedMeta, EmptyMeta, Ev
 
 use super::collisions::resolve_collisions;
 use super::create::evaluate_pacing_multiplier;
+use super::duck_order_cmp;
 use super::events::{Emitter, EventSink, reborrow_sink};
-use super::id_cmp;
 use super::lane_ai::{LaneContext, update_intent};
 use super::ranks::update_ranks;
-use super::river::{emit_river_transition, river_speed_multiplier, tick_river};
+use super::river::{
+    emit_river_transition, river_lateral_target, river_speed_multiplier, tick_river,
+};
 use super::state::Simulation;
 use crate::auto_use::{
     AutoUseTickInput, build_race_objective_context, tick_auto_use_decide, tick_auto_use_execute,
@@ -99,6 +101,19 @@ pub fn step_simulation(sim: &mut Simulation, mut sink: Option<&mut dyn EventSink
     for transition in tick_river(river, ducks, tick, tick_rate) {
         emit_river_transition(river, ducks, &transition, tick_rate, &mut emit);
     }
+    if river.moved_ducks() {
+        // A rocket only ever flies up to its target from behind. One whose
+        // target the river just carried behind it has lost its lock: it
+        // expires on its next update instead of hitting from a distance.
+        for rocket in &mut item_state.rockets {
+            let target = ducks
+                .iter()
+                .find(|duck| duck.player_id == rocket.target_player_id);
+            if target.is_some_and(|duck| rocket.progress > duck.progress) {
+                rocket.expires_at_tick = rocket.expires_at_tick.min(tick_i);
+            }
+        }
+    }
 
     for index in 0..ducks.len() {
         if ducks[index].finished {
@@ -145,17 +160,17 @@ pub fn step_simulation(sim: &mut Simulation, mut sink: Option<&mut dyn EventSink
                 })
                 .collect();
             v8_sort_by(&mut targets, |&left, &right| {
-                cmp_f64_js(ducks[left].progress, ducks[right].progress).then_with(|| {
-                    id_cmp(
-                        ducks[left].player_id.as_str(),
-                        ducks[right].player_id.as_str(),
-                    )
-                })
+                cmp_f64_js(ducks[left].progress, ducks[right].progress)
+                    .then_with(|| duck_order_cmp(ducks, left, right))
             });
             targets.first().map(|&target| ducks[target].lateral_offset)
         } else {
             None
         };
+
+        // A river event can steer a duck (Mother Duck's columns, a Ticket P0
+        // holder closing on the nearest duck); it overrides the magnet.
+        let river_target = river_lateral_target(river, ducks, index);
 
         let active_effects = item_active_effects(runtime, tick);
         let duck = &mut ducks[index];
@@ -164,6 +179,9 @@ pub fn step_simulation(sim: &mut Simulation, mut sink: Option<&mut dyn EventSink
         let target_speed = duck.desired_speed * pacing_multiplier + duck.acceleration;
         duck.speed += (target_speed - duck.speed) * core_balance::SPEED_RESPONSE * delta_seconds;
         if let Some(lateral) = magnet_target {
+            duck.desired_lateral_offset = lateral;
+        }
+        if let Some(lateral) = river_target {
             duck.desired_lateral_offset = lateral;
         }
         let stability = if tailwind_active {
@@ -175,24 +193,30 @@ pub fn step_simulation(sim: &mut Simulation, mut sink: Option<&mut dyn EventSink
             * core_balance::LATERAL_RESPONSE
             + current_lateral_force)
             * stability;
-        duck.lateral_velocity +=
-            (desired_lateral_velocity - duck.lateral_velocity) * 2.8 * delta_seconds;
-        duck.lateral_velocity = js_clamp(
-            duck.lateral_velocity,
-            -core_balance::MAXIMUM_LATERAL_VELOCITY,
-            core_balance::MAXIMUM_LATERAL_VELOCITY,
-        );
-        duck.lateral_offset = js_clamp(
-            duck.lateral_offset + duck.lateral_velocity * delta_seconds,
-            -0.95,
-            0.95,
-        );
+        if river.rewinding() {
+            // The rollback puts the duck where it was, lane included: it
+            // does not steer or drift on top of that.
+            duck.lateral_velocity = 0.0;
+        } else {
+            duck.lateral_velocity +=
+                (desired_lateral_velocity - duck.lateral_velocity) * 2.8 * delta_seconds;
+            duck.lateral_velocity = js_clamp(
+                duck.lateral_velocity,
+                -core_balance::MAXIMUM_LATERAL_VELOCITY,
+                core_balance::MAXIMUM_LATERAL_VELOCITY,
+            );
+            duck.lateral_offset = js_clamp(
+                duck.lateral_offset + duck.lateral_velocity * delta_seconds,
+                -0.95,
+                0.95,
+            );
+        }
         duck.progress += js_max(
             0.0,
             duck.speed
                 * current_multiplier
                 * item_speed_multiplier(runtime, tick)
-                * river_speed_multiplier(river, duck, index)
+                * river_speed_multiplier(river, duck, index, current_multiplier)
                 * delta_seconds,
         );
 
@@ -270,14 +294,18 @@ pub fn step_simulation(sim: &mut Simulation, mut sink: Option<&mut dyn EventSink
         objective,
     );
 
-    resolve_collisions(
-        ducks,
-        item_state,
-        last_collision_event_tick,
-        tick,
-        tick_rate,
-        &mut emit,
-    );
+    // Ducks a rollback is carrying back are where they already were, all at
+    // once: those contacts were resolved the first time.
+    if !river.rewinding() {
+        resolve_collisions(
+            ducks,
+            item_state,
+            last_collision_event_tick,
+            tick,
+            tick_rate,
+            &mut emit,
+        );
+    }
 
     update_ranks(ducks);
 

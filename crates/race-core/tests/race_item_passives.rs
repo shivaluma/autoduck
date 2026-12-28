@@ -131,18 +131,21 @@ fn fortress_reduces_duck_collision_push() {
         },
         None,
     );
-    sim.ducks[0].progress = 0.5;
-    sim.ducks[0].lateral_offset = 0.05;
-    sim.ducks[1].progress = 0.5;
-    sim.ducks[1].lateral_offset = -0.05;
+    // The order of `ducks` is drawn from the seed (S3.18): look the ducks up.
+    let fortress = sim.duck_index("duck-1").expect("duck-1 races");
+    let other = sim.duck_index("duck-2").expect("duck-2 races");
+    sim.ducks[fortress].progress = 0.5;
+    sim.ducks[fortress].lateral_offset = 0.05;
+    sim.ducks[other].progress = 0.5;
+    sim.ducks[other].lateral_offset = -0.05;
 
-    let prev_offset0 = sim.ducks[0].lateral_offset;
-    let prev_offset1 = sim.ducks[1].lateral_offset;
+    let prev_offset0 = sim.ducks[fortress].lateral_offset;
+    let prev_offset1 = sim.ducks[other].lateral_offset;
 
     step_simulation(&mut sim, None);
 
-    let delta0 = (sim.ducks[0].lateral_offset - prev_offset0).abs();
-    let delta1 = (sim.ducks[1].lateral_offset - prev_offset1).abs();
+    let delta0 = (sim.ducks[fortress].lateral_offset - prev_offset0).abs();
+    let delta1 = (sim.ducks[other].lateral_offset - prev_offset1).abs();
 
     assert!(
         delta0 < delta1,

@@ -1,8 +1,9 @@
 import type { RaceEventType } from '@/src/engine/protocol'
 
-type SoundCue = 'RIVER_WARNING' | 'RIVER_START' | 'COUNTDOWN' | 'START' | 'BOX_POP' | 'ITEM_REVEAL' | 'ROCKET_LAUNCH' | 'ROCKET_IMPACT' | 'SHIELD_POP' | 'BANANA_SLIP' | 'NITRO' | 'TAILWIND' | 'HORN' | 'FEATHER' | 'HAZARD' | 'GOLD_AMBIENT' | 'GOLD_REWARD' | 'FINISH'
+type SoundCue = 'RIVER_WARNING' | 'RIVER_START' | 'RIVER_BEAT' | 'COUNTDOWN' | 'START' | 'BOX_POP' | 'ITEM_REVEAL' | 'ROCKET_LAUNCH' | 'ROCKET_IMPACT' | 'SHIELD_POP' | 'BANANA_SLIP' | 'NITRO' | 'TAILWIND' | 'HORN' | 'FEATHER' | 'HAZARD' | 'GOLD_AMBIENT' | 'GOLD_REWARD' | 'FINISH'
 
-const EVENT_CUES: Partial<Record<RaceEventType, SoundCue>> = {
+/** `RIVER_EVENT_BEAT` joined the protocol in S3.18; named here so older generated event types still compile. */
+const EVENT_CUES: Partial<Record<RaceEventType | 'RIVER_EVENT_BEAT', SoundCue>> = {
   ROCKET_FIRED: 'ROCKET_LAUNCH',
   ROCKET_HIT: 'ROCKET_IMPACT',
   BUBBLE_SHIELD_ACTIVATED: 'SHIELD_POP',
@@ -31,6 +32,8 @@ const EVENT_CUES: Partial<Record<RaceEventType, SoundCue>> = {
   RACE_FINISHED: 'FINISH',
   RIVER_EVENT_WARNING: 'RIVER_WARNING',
   RIVER_EVENT_STARTED: 'RIVER_START',
+  // A ticket changing hands, the UFO's swap, the crocodile turning on a new duck.
+  RIVER_EVENT_BEAT: 'RIVER_BEAT',
 }
 
 const CUE_TUNING: Record<SoundCue, { frequency: number; endFrequency: number; duration: number; type: OscillatorType; volume: number }> = {
@@ -51,6 +54,7 @@ const CUE_TUNING: Record<SoundCue, { frequency: number; endFrequency: number; du
   GOLD_REWARD: { frequency: 520, endFrequency: 1320, duration: 0.42, type: 'triangle', volume: 0.05 },
   RIVER_WARNING: { frequency: 330, endFrequency: 660, duration: 0.5, type: 'sawtooth', volume: 0.04 },
   RIVER_START: { frequency: 110, endFrequency: 440, duration: 0.6, type: 'sawtooth', volume: 0.055 },
+  RIVER_BEAT: { frequency: 700, endFrequency: 1050, duration: 0.11, type: 'square', volume: 0.03 },
   FINISH: { frequency: 640, endFrequency: 960, duration: 0.36, type: 'triangle', volume: 0.05 },
 }
 
@@ -138,7 +142,7 @@ export class RaceAudioSystem {
     const context = this.context
     if (!context || context.state !== 'running') return
     const nowMs = performance.now()
-    const throttleMs = cue === 'ROCKET_IMPACT' || cue === 'BANANA_SLIP' ? 150 : 90
+    const throttleMs = cue === 'RIVER_BEAT' ? 320 : cue === 'ROCKET_IMPACT' || cue === 'BANANA_SLIP' ? 150 : 90
     if (nowMs - (this.lastPlayedAt.get(cue) ?? -Infinity) < throttleMs) return
     this.lastPlayedAt.set(cue, nowMs)
 

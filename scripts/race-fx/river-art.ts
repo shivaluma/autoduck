@@ -1,8 +1,9 @@
 import { RACE_FX_SHEETS } from '../../lib/race-fx/manifest'
 import { INK, MAJOR, MINOR, defs, dot, glow, group, line, linear, part, radial, solid, tone } from '../cosmetics/kit'
+import { RIVER_2027_FX_ART, RIVER_2027_ICON_ART } from './river-art-2027'
 
 // River event art (engine S3.17, docs/race-fx.md): the surf wave, vortex, gust and bread loops, and the
-// four banner icons. Same conventions as art.ts: a 256×256 viewBox for sheets (128×128 for icons), and
+// four banner icons. The six events of the 2027 edition are drawn in river-art-2027.ts and merged in here. Same conventions as art.ts: a 256×256 viewBox for sheets (128×128 for icons), and
 // every animation's period equals its sheet duration so the baked loops are seamless.
 
 const D = Object.fromEntries(RACE_FX_SHEETS.map((sheet) => [sheet.key, sheet.frames / sheet.fps])) as Record<string, number>
@@ -103,6 +104,7 @@ export const RIVER_FX_ART: Record<string, () => string> = {
         `<g>${loop('opacity', '0;1;0', s, -(i * s) / 5)}${dot(x!, y!, r!, '#FBBF24', { stroke: INK, strokeWidth: 2.5 })}</g>`),
     )
   },
+  ...RIVER_2027_FX_ART,
 }
 
 const ICON_WAVE = 'M10 100 C16 62 48 30 86 34 C106 36 118 50 118 66 C108 58 96 58 88 66 C82 76 88 88 100 92 C80 108 36 110 10 100 Z'
@@ -133,4 +135,5 @@ export const RIVER_ICON_ART: Record<string, () => string> = {
     `<g transform="translate(64 64) rotate(-14) scale(0.62) translate(-128 -122)">${loaf('i-bread-crust')}</g>`,
     dot(20, 104, 5, '#FBBF24', { stroke: INK, strokeWidth: 3 }), dot(106, 108, 4, '#FBBF24', { stroke: INK, strokeWidth: 3 }), dot(100, 22, 4, '#FBBF24', { stroke: INK, strokeWidth: 3 }),
   ),
+  ...RIVER_2027_ICON_ART,
 }

@@ -3,4 +3,4 @@
 /**
  * A race-wide river event (S3.17, `race-core` `sim::river`).
  */
-export type RiverEventKind = "FLASH_FLOOD" | "WHIRLPOOL" | "GUST" | "BREAD_RAIN";
+export type RiverEventKind = "FLASH_FLOOD" | "WHIRLPOOL" | "GUST" | "BREAD_RAIN" | "CROCODILE" | "MOTHER_DUCK" | "TICKET_P0" | "QUACKEN" | "UFO" | "ROLLBACK";

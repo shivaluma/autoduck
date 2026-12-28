@@ -14,6 +14,7 @@ mod balance;
 mod codegen;
 mod corpus;
 mod drama;
+mod fairness;
 mod fuzz;
 mod golden;
 mod modes;
@@ -149,6 +150,24 @@ enum BalanceCommand {
         /// Number of races.
         #[arg(long, default_value_t = 2000)]
         races: u64,
+    },
+    /// Identical ducks, identical odds? Wins, last places and bottom-two
+    /// finishes per roster slot against equal shares, overall and inside
+    /// the races of each river event.
+    Fairness {
+        /// Number of races.
+        #[arg(long, default_value_t = 100_000)]
+        races: u64,
+        /// Ducks per race.
+        #[arg(long, default_value_t = 8)]
+        players: usize,
+        /// Skip this many seeds first: a second, independent sample.
+        #[arg(long, default_value_t = 0)]
+        offset: u64,
+        /// Count only the races whose mid-race river event is this kind
+        /// (e.g. ROLLBACK); `--races` is then the number of seeds looked at.
+        #[arg(long)]
+        mid: Option<String>,
     },
     /// Mixed-loadout lobbies: loadout cells, temperaments, drama and wild
     /// items (replaces balance-temperaments.ts and the drama reports).
@@ -306,6 +325,24 @@ fn main() -> ExitCode {
             }
             Err(err) => {
                 eprintln!("race-cli balance compare: {err:#}");
+                ExitCode::FAILURE
+            }
+        },
+        Command::Balance {
+            command:
+                BalanceCommand::Fairness {
+                    races,
+                    players,
+                    offset,
+                    mid,
+                },
+        } => match fairness::run(races, players, offset, mid.as_deref()) {
+            Ok(text) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            Err(err) => {
+                eprintln!("race-cli balance fairness: {err:#}");
                 ExitCode::FAILURE
             }
         },

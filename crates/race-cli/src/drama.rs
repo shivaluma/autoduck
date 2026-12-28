@@ -15,8 +15,10 @@
 use std::fmt::Write as _;
 
 use anyhow::{Result, anyhow};
+use race_core::sim::river::RiverPhase;
 use race_core::sim::{SimOptions, create_simulation, result_from_simulation, step_simulation};
 use race_protocol::config::RaceConfigInput;
+use race_protocol::events::RiverEventKind;
 use rayon::prelude::*;
 
 use crate::balance::case_config;
@@ -42,6 +44,13 @@ struct RaceDrama {
     spread_ms: f64,
     /// Largest number of places any duck gained or lost between the halfway point and the line.
     biggest_swing: u32,
+    /// The race's river events that ran to their end: the kind and the mean
+    /// number of places a duck gained or lost while it ran.
+    events: Vec<Option<(RiverEventKind, f64)>>,
+    /// Ducks a river event singled out, with their final rank.
+    marks: Vec<(&'static str, u32)>,
+    /// The leader's progress when each river event started (`None`: the race ended first).
+    event_starts: Vec<Option<f64>>,
 }
 
 fn run_case(index: u64) -> Result<RaceDrama> {
@@ -80,8 +89,30 @@ fn run_case(index: u64) -> Result<RaceDrama> {
     let (mut leader, mut last): (Option<usize>, Option<usize>) = (None, None);
     let (mut lead_changes, mut lead_changes_late) = (0u32, 0u32);
     let (mut last_changes, mut last_changes_late) = (0u32, 0u32);
+    let mut ranks_at_start: Vec<Option<Vec<u32>>> = vec![None; sim.river.events.len()];
+    let mut events: Vec<Option<(RiverEventKind, f64)>> = vec![None; sim.river.events.len()];
+    let mut event_starts: Vec<Option<f64>> = vec![None; sim.river.events.len()];
     while !sim.finished && sim.tick < max_ticks {
+        let ranks_before: Vec<u32> = sim.ducks.iter().map(|d| d.current_rank).collect();
+        let front_before = sim.ducks.iter().map(|d| d.progress).fold(0.0, f64::max);
         step_simulation(&mut sim, None);
+        for (slot, event) in sim.river.events.iter().enumerate() {
+            if event.phase == RiverPhase::Active && ranks_at_start[slot].is_none() {
+                ranks_at_start[slot] = Some(ranks_before.clone());
+                event_starts[slot] = Some(front_before);
+            }
+            if event.phase == RiverPhase::Over
+                && events[slot].is_none()
+                && let Some(start) = &ranks_at_start[slot]
+            {
+                let moved: u32 = start
+                    .iter()
+                    .zip(&ranks_before)
+                    .map(|(before, after)| before.abs_diff(*after))
+                    .sum();
+                events[slot] = Some((event.kind, f64::from(moved) / start.len() as f64));
+            }
+        }
         let front = sim.ducks.iter().map(|d| d.progress).fold(0.0, f64::max);
         for (slot, checkpoint) in CHECKPOINTS.iter().enumerate() {
             if snapshots[slot].is_none() && front >= *checkpoint {
@@ -121,6 +152,42 @@ fn run_case(index: u64) -> Result<RaceDrama> {
         })
         .collect();
     let times: Vec<f64> = result.standings.iter().map(|e| e.finish_time_ms).collect();
+    let final_rank = |slot: usize| {
+        order
+            .iter()
+            .position(|&duck| duck == slot)
+            .expect("every duck has a standing") as u32
+            + 1
+    };
+    let mut marks = Vec::new();
+    for event in &sim.river.events {
+        match event.kind {
+            RiverEventKind::TicketP0 if event.blown => {
+                for ticket in &event.tickets {
+                    marks.push((
+                        "TICKET_P0: the holder at the blow",
+                        final_rank(ticket.holder),
+                    ));
+                }
+            }
+            RiverEventKind::Quacken => {
+                for (slot, multiplier) in event.multipliers.iter().enumerate() {
+                    if *multiplier > 1.0 {
+                        marks.push(("QUACKEN: a flung duck", final_rank(slot)));
+                    } else if *multiplier < 1.0 {
+                        marks.push(("QUACKEN: a slammed duck", final_rank(slot)));
+                    }
+                }
+            }
+            RiverEventKind::Ufo if event.swapped => {
+                for &(first, second) in &event.pairs {
+                    marks.push(("UFO: an abducted duck", final_rank(first)));
+                    marks.push(("UFO: an abducted duck", final_rank(second)));
+                }
+            }
+            _ => {}
+        }
+    }
     let n = times.len();
     let ranks: Vec<Vec<u32>> = snapshots
         .into_iter()
@@ -146,6 +213,9 @@ fn run_case(index: u64) -> Result<RaceDrama> {
         last_gap_ms: times[n - 1] - times[n - 2],
         spread_ms: times[n - 1] - times[0],
         biggest_swing,
+        events,
+        marks,
+        event_starts,
     })
 }
 
@@ -261,5 +331,110 @@ pub fn run(races: u64) -> Result<String> {
         "Biggest swing from halfway to the line: mean {:.2} places.",
         mean(results.iter().map(|r| f64::from(r.biggest_swing))),
     )?;
+
+    // When the river events start, and how many the finish cuts short.
+    for (slot, name) in [(0usize, "mid-race"), (1, "final-stretch")] {
+        let starts: Vec<f64> = results
+            .iter()
+            .filter_map(|r| r.event_starts.get(slot).copied().flatten())
+            .collect();
+        if starts.is_empty() {
+            continue;
+        }
+        let ended = results
+            .iter()
+            .filter(|r| matches!(r.events.get(slot), Some(Some(_))))
+            .count();
+        writeln!(
+            out,
+            "The {name} event starts with the leader at {:.1} % (median; latest {:.1} %); it starts in {:.1} % of races and runs to its end in {:.1} %.",
+            median(starts.clone()) * 100.0,
+            starts.iter().copied().fold(0.0, f64::max) * 100.0,
+            share(starts.len()),
+            share(ended),
+        )?;
+    }
+
+    // What each river event does to the race, by the slot it ran in.
+    for (slot, name, checkpoint) in [(0usize, "Mid-race", 2usize), (1, "Final-stretch", 2)] {
+        writeln!(
+            out,
+            "\n| {name} event | races | places moved per duck | leader at {:.0} % wins % | last at {:.0} % stays last % | order ρ at {:.0} % | late lead / last changes |",
+            CHECKPOINTS[checkpoint] * 100.0,
+            CHECKPOINTS[checkpoint] * 100.0,
+            CHECKPOINTS[checkpoint] * 100.0,
+        )?;
+        writeln!(out, "|---|---|---|---|---|---|---|")?;
+        for kind in RiverEventKind::ALL {
+            let with: Vec<(&RaceDrama, f64)> = results
+                .iter()
+                .filter_map(|r| match r.events.get(slot) {
+                    Some(Some((ran, moved))) if ran == kind => Some((r, *moved)),
+                    _ => None,
+                })
+                .collect();
+            if with.is_empty() {
+                continue;
+            }
+            let count = with.len() as f64;
+            let pct = |hits: usize| 100.0 * hits as f64 / count;
+            writeln!(
+                out,
+                "| {} | {} | {:.2} | {:.1} | {:.1} | {:.3} | {:.2} / {:.2} |",
+                kind.as_str(),
+                with.len(),
+                mean(with.iter().map(|(_, moved)| *moved)),
+                pct(with
+                    .iter()
+                    .filter(|(r, _)| r.ranks[checkpoint][0] == 1)
+                    .count()),
+                pct(with
+                    .iter()
+                    .filter(|(r, _)| r.ranks[checkpoint][players - 1] == players as u32)
+                    .count()),
+                mean(with.iter().map(|(r, _)| spearman(&r.ranks[checkpoint]))),
+                mean(with.iter().map(|(r, _)| f64::from(r.lead_changes_late))),
+                mean(with.iter().map(|(r, _)| f64::from(r.last_changes_late))),
+            )?;
+        }
+    }
+
+    // Where the ducks an event singled out end up.
+    let mut labels: Vec<&'static str> = results
+        .iter()
+        .flat_map(|r| r.marks.iter().map(|(label, _)| *label))
+        .collect();
+    labels.sort_unstable();
+    labels.dedup();
+    if !labels.is_empty() {
+        writeln!(
+            out,
+            "\n| Singled out by an event | ducks | wins % | top half % | bottom two % | last % | mean final rank |"
+        )?;
+        writeln!(out, "|---|---|---|---|---|---|---|")?;
+    }
+    for label in labels {
+        let ranks: Vec<u32> = results
+            .iter()
+            .flat_map(|r| r.marks.iter())
+            .filter(|(mark, _)| *mark == label)
+            .map(|(_, rank)| *rank)
+            .collect();
+        let count = ranks.len() as f64;
+        let pct = |hits: usize| 100.0 * hits as f64 / count;
+        writeln!(
+            out,
+            "| {label} | {} | {:.1} | {:.1} | {:.1} | {:.1} | {:.2} |",
+            ranks.len(),
+            pct(ranks.iter().filter(|&&rank| rank == 1).count()),
+            pct(ranks.iter().filter(|&&rank| rank <= half).count()),
+            pct(ranks
+                .iter()
+                .filter(|&&rank| rank + 2 > players as u32)
+                .count()),
+            pct(ranks.iter().filter(|&&rank| rank == players as u32).count()),
+            mean(ranks.iter().map(|&rank| f64::from(rank))),
+        )?;
+    }
     Ok(out)
 }

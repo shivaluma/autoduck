@@ -3,13 +3,13 @@ import type { RaceWorld } from '@/src/race/types'
 import type { SnapshotSink } from './types'
 
 /** Engine events the snapshot view plays as FX (the server streams everything). */
-export const SNAPSHOT_VISUAL_EVENT_TYPES = new Set<RaceEvent['type']>([
+export const SNAPSHOT_VISUAL_EVENT_TYPES = new Set<string>([
   'ROCKET_FIRED', 'ROCKET_HIT', 'ROCKET_BLOCKED', 'BANANA_DROPPED', 'BANANA_HIT', 'BANANA_BLOCKED',
   'NITRO_STARTED', 'HORN_USED', 'FEATHER_DODGED', 'BUBBLE_POPPED', 'PICKUP_COLLECTED', 'PICKUP_SKIPPED_SLOT_FULL',
   'WILD_ITEM_GRANTED', 'INSTANT_PICKUP_TRIGGERED', 'MINI_ROCKET_FIRED', 'MINI_ROCKET_HIT', 'MINI_ROCKET_BLOCKED',
   'WILD_BANANA_DROPPED', 'WILD_BANANA_HIT', 'WILD_BANANA_BLOCKED', 'MINI_BUBBLE_ACTIVATED', 'MINI_BUBBLE_BLOCKED',
   'WILD_HORN_USED', 'WILD_FEATHER_USED', 'WILD_FEATHER_DODGED', 'HAZARD_HIT', 'HAZARD_DODGED', 'GOLDEN_BOX_COLLECTED', 'DUCK_FINISHED',
-  'AI_INTENT', 'MOMENTUM_STOLEN', 'GUARD_SURGE', 'RIVER_EVENT_WARNING', 'RIVER_EVENT_STARTED', 'RIVER_EVENT_ENDED',
+  'AI_INTENT', 'MOMENTUM_STOLEN', 'GUARD_SURGE', 'RIVER_EVENT_WARNING', 'RIVER_EVENT_STARTED', 'RIVER_EVENT_ENDED', 'RIVER_EVENT_BEAT',
 ])
 
 /**
@@ -46,9 +46,20 @@ export interface EventSourceLike {
   close(): void
 }
 
-/** SnapshotSink plus the SSE v2 countdown (hello.countdownEndsInMs). */
+/** SnapshotSink plus the SSE v2 countdown (hello.countdownEndsInMs) and the race's chaos config (hello.configJcs). */
 export interface SnapshotSinkV2 extends SnapshotSink {
   countdown?(endsInMs: number): void
+  chaos?(chaosConfig: unknown): void
+}
+
+/** `chaosConfig` of a config's JCS text, or undefined when it has none or does not parse. */
+export function chaosConfigOf(configJcs: unknown): unknown {
+  if (typeof configJcs !== 'string') return undefined
+  try {
+    return (JSON.parse(configJcs) as { chaosConfig?: unknown }).chaosConfig ?? undefined
+  } catch {
+    return undefined
+  }
 }
 
 /**
@@ -80,6 +91,8 @@ export function connectSnapshotDriverV2(
   source.addEventListener('hello', (event) => {
     const hello = read(event)
     if (!hello) return
+    const chaosConfig = chaosConfigOf(hello.configJcs)
+    if (chaosConfig !== undefined) sink.chaos?.(chaosConfig)
     if (hello.state === 'FINISHED' || hello.state === 'RESOLVED' || hello.state === 'ARCHIVED') finish()
     else if (hello.state === 'COUNTDOWN' && typeof hello.countdownEndsInMs === 'number') sink.countdown?.(hello.countdownEndsInMs)
   })

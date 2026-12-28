@@ -4,7 +4,8 @@ import type { DriverFrame, TimelineDriver } from './types'
 
 /** The scene operations playback needs (DuckRaceScene implements them; tests use a fake). */
 export interface PlaybackScene {
-  applyWorld(world: RaceWorld, options?: { snap?: boolean }): void
+  /** `tick`: the world's tick (the canvas's director paces itself by it); positional, so a frame allocates nothing for it. */
+  applyWorld(world: RaceWorld, options?: { snap?: boolean }, tick?: number): void
   /** `silent`: update persistent state (feed, used-item icons, finish count) without FX, audio or camera. */
   applyEvent(event: RaceEvent, options?: { silent?: boolean }): void
   /** Tear the scene down to its freshly created state. */
@@ -53,7 +54,7 @@ export function createPlayback(driver: TimelineDriver, scene: PlaybackScene): Pl
           driver.reset()
         }
         const frame = driver.advanceTo(target)
-        scene.applyWorld(frame.world, { snap: true })
+        scene.applyWorld(frame.world, { snap: true }, frame.tick)
         for (const event of frame.events) scene.applyEvent(event, { silent: true })
         accumulator = 0
         last = { ...frame, seeked: true }
@@ -78,7 +79,7 @@ export function createPlayback(driver: TimelineDriver, scene: PlaybackScene): Pl
         target += steps
       }
       const frame = driver.advanceTo(target)
-      scene.applyWorld(frame.world)
+      scene.applyWorld(frame.world, undefined, frame.tick)
       for (const event of frame.events) scene.applyEvent(event)
       return { ...frame, seeked: false }
     },

@@ -24,7 +24,7 @@ export function createRaceFxAnims(scene: PhaserType.Scene) {
   for (const sheet of RACE_FX_SHEETS) {
     const key = fxKey(sheet.key)
     if (scene.anims.exists(key) || !scene.textures.exists(key)) continue
-    scene.anims.create({ key, frames: scene.anims.generateFrameNumbers(key), frameRate: sheet.fps, repeat: sheet.loop ? -1 : 0 })
+    scene.anims.create({ key, frames: scene.anims.generateFrameNumbers(key, { start: 0, end: sheet.frames - 1 }), frameRate: sheet.fps, repeat: sheet.loop ? -1 : 0 })
   }
 }
 

@@ -51,8 +51,8 @@ fn ducks() -> Vec<DuckPhysicsState> {
     let mut ducks = vec![
         item_duck("s", 0.44, 7, 0.0, 0.0),
         item_duck("t", 1.0, 1, 0.0, 0.0),
-        item_duck("a", 0.50, 2, 0.0, 0.0),
         item_duck("B", 0.50, 3, 0.0, 0.0),
+        item_duck("a", 0.50, 2, 0.0, 0.0),
         item_duck("c", 0.45, 4, 0.0, 0.0),
         item_duck("g", 0.42, 5, 0.0, 0.0),
         item_duck("m", 0.43, 6, 0.0, 0.0),
@@ -102,8 +102,9 @@ fn run(
     harness
 }
 
-/// `localeCompare` puts `a` before `B` (ICU, `ts-compat`); the Phase B byte
-/// order puts `B` first.
+/// `localeCompare` puts `a` before `B` (ICU, `ts-compat`). Since S3.18 the
+/// default build takes the first of the two in the duck order: `B` in
+/// [`ducks`].
 fn expected_tie_winner() -> &'static str {
     if cfg!(feature = "ts-compat") {
         "a"

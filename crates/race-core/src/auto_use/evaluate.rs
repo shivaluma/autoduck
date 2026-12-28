@@ -864,7 +864,10 @@ impl EvalCtx<'_> {
                 None => true,
                 Some(best) => {
                     entry.score > best.score
-                        || (entry.score == best.score
+                        // Equal scores: the TS engine took the lower id; since
+                        // S3.18 the first in the (seeded) duck order stays.
+                        || (crate::TS_COMPAT
+                            && entry.score == best.score
                             && id_cmp(entry.target_id.as_str(), best.target_id.as_str()).is_lt())
                 }
             };

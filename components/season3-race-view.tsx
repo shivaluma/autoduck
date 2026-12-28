@@ -8,10 +8,12 @@ import { PostRaceStatsPanel } from '@/components/racing/post-race-stats-panel'
 import { LiveLeaderboardSnapshot } from '@/components/racing/live-leaderboard-snapshot'
 import { RaceEventTimeline } from '@/components/racing/race-event-timeline'
 import { CombatEncountersPanel } from '@/components/racing/combat-encounters-panel'
+import { IncidentReportPanel } from '@/components/racing/incident-report-panel'
 import { useReplayTrack } from '@/components/racing/use-replay-track'
 import { readStoredEvents } from '@/src/race/event-vocab'
 import { planLiveView } from '@/src/race/replay-plan'
 import { liveProtocolFor } from '@/src/race/live-sync'
+import { buildRaceStories } from '@/src/race/race-stories'
 import type { RaceSource } from '@/components/racing/drivers/types'
 import type { RaceStatus } from '@/lib/types'
 import type { DuckAppearance } from '@/lib/cosmetics/types'
@@ -120,6 +122,33 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
     })
   }, [race])
 
+  // Biên bản sự cố + awards. Built only for a resolved race (it names the losers), and only once the
+  // recorded track has loaded or failed, so the text does not change under the reader.
+  const trackPending = trackState.status === 'loading'
+  const recordedTrack = trackState.status === 'ready' ? trackState.track : null
+  const resolved = race?.status === 'finished'
+  const chaosConfig = race?.engine?.chaosConfig ?? null
+  const stories = useMemo(() => {
+    if (!resolved || trackPending || storedEvents.timeline.length === 0) return null
+    const ranked = officialRanking.every((player) => player.initialRank !== null && player.initialRank !== undefined)
+    const chaosResolved = storedEvents.meta.find((event) => event.type === 'CHAOS_RESOLVED')
+    const chaosLosers = chaosResolved?.metadata.loserPlayerIds
+    return buildRaceStories({
+      raceId,
+      events: storedEvents.timeline,
+      players: racePlayers,
+      standings: ranked ? officialRanking.map((player, index) => ({ playerId: String(player.userId), rank: index + 1 })) : [],
+      loserIds: officialRanking.filter((player) => player.gotScar).map((player) => String(player.userId)),
+      chaos: {
+        type: chaosConfig?.type ?? (typeof chaosResolved?.metadata.chaosType === 'string' ? chaosResolved.metadata.chaosType : null),
+        loserIds: Array.isArray(chaosLosers) ? chaosLosers.map(String) : null,
+        groups: chaosConfig?.groups ?? null,
+      },
+      shieldedIds: officialRanking.filter((player) => player.usedShield).map((player) => String(player.userId)),
+      track: recordedTrack,
+    })
+  }, [resolved, chaosConfig, raceId, storedEvents, racePlayers, officialRanking, trackPending, recordedTrack])
+
   const handleLiveInspect = useCallback((inspection: ReplayInspection) => {
     setLiveTick(inspection.tick)
     setLiveDucks(inspection.ducks)
@@ -227,6 +256,7 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
           raceId={raceId}
           players={racePlayers}
           chaosType={race.engine.chaosConfig?.type}
+          chaosConfig={race.engine.chaosConfig}
           source={liveSource}
           onReplayInspect={handleLiveInspect}
           onLiveFinished={handleLiveFinished}
@@ -243,7 +273,7 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
         </div>
 
         {liveTab === 'leaderboard' ? (
-          <LiveLeaderboardSnapshot players={racePlayers} ducks={liveDucks} isLive />
+          <LiveLeaderboardSnapshot players={racePlayers} ducks={liveDucks} isLive chaos={race.engine?.chaosConfig} />
         ) : (
           <RaceEventTimeline events={liveEvents} players={racePlayers} currentTick={liveTick} />
         )}
@@ -295,6 +325,11 @@ export function Season3RaceView({ raceId }: { raceId: number }) {
           })}
         </div>
       </section>
+
+      {/* Biên bản sự cố: why the losers lost, and the awards. Above the replay and the stats tabs. */}
+      {storedEvents.timeline.length > 0 && (
+        <IncidentReportPanel raceId={raceId} stories={stories} players={racePlayers} />
+      )}
 
       {/* Replay Player with synced Leaderboard & Event Log */}
       {race.engine && (race.engine.config || race.engine.replay?.mode === 'track') && (

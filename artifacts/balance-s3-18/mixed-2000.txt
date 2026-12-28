@@ -1,0 +1,35 @@
+rust S3.18 g3-v1/2000: 2000 races (0 unfinished), fair win % 12.50
+
+| Temperament | ducks | win % | ±SE | Chaos loser % | mean rank |
+|---|---|---|---|---|---|
+| AGGRESSIVE | 4029 | 12.43 | 0.52 | 25.76 | 4.548 |
+| OPPORTUNIST | 4080 | 11.91 | 0.51 | 25.05 | 4.519 |
+| SHOWMAN | 3914 | 12.47 | 0.53 | 24.12 | 4.462 |
+| TACTICIAN | 3977 | 13.20 | 0.54 | 25.04 | 4.469 |
+
+| Loadout | ducks | win % | ±SE |
+|---|---|---|---|
+| BUBBLE_SHIELD + BANANA | 870 | 10.34 | 1.03 |
+| BUBBLE_SHIELD + DRAFT_FIN | 873 | 11.68 | 1.09 |
+| BUBBLE_SHIELD + FEATHER | 930 | 16.24 | 1.21 |
+| BUBBLE_SHIELD + PADDLE_BURST | 893 | 13.10 | 1.13 |
+| BUBBLE_SHIELD + QUACK_HORN | 897 | 9.03 | 0.96 |
+| BUBBLE_SHIELD + SHOCK_ABSORBER | 865 | 12.95 | 1.14 |
+| HOMING_ROCKET + BANANA | 845 | 12.43 | 1.13 |
+| HOMING_ROCKET + DRAFT_FIN | 866 | 14.43 | 1.19 |
+| HOMING_ROCKET + FEATHER | 870 | 12.07 | 1.10 |
+| HOMING_ROCKET + PADDLE_BURST | 921 | 16.07 | 1.21 |
+| HOMING_ROCKET + QUACK_HORN | 891 | 12.68 | 1.11 |
+| HOMING_ROCKET + SHOCK_ABSORBER | 919 | 16.21 | 1.22 |
+| NITRO + BANANA | 894 | 10.07 | 1.01 |
+| NITRO + DRAFT_FIN | 901 | 11.54 | 1.06 |
+| NITRO + FEATHER | 972 | 10.39 | 0.98 |
+| NITRO + PADDLE_BURST | 886 | 10.95 | 1.05 |
+| NITRO + QUACK_HORN | 840 | 9.88 | 1.03 |
+| NITRO + SHOCK_ABSORBER | 867 | 14.65 | 1.20 |
+| ATTACK | 5312 | 14.02 | 0.48 |
+| DEFENSE | 5328 | 12.26 | 0.45 |
+| SPEED | 5360 | 11.23 | 0.43 |
+
+Drama: lead changes mean 4.556 (±0.058), p50 4, p90 8; duration mean 57.60 s; winner p50 55.18 s; first-to-last spread 2.33 s.
+Wild items: 10.23 grants per race; holders win 13.78 %, non-holders 7.31 %; share: BANANA 24.0%, FEATHER 19.4%, MINI_BUBBLE 19.3%, MINI_ROCKET 23.2%, QUACK_HORN 14.1%.

@@ -31,7 +31,7 @@ use crate::js_sort::v8_sort_by;
 use crate::math::{cmp_f64_js, js_max, js_round};
 use crate::pickups::PickupRaceState;
 use crate::rng::{create_race_rng, engine_stream};
-use crate::sim::{DuckPhysicsState, Emitter, id_cmp};
+use crate::sim::{DuckPhysicsState, Emitter, duck_order_cmp};
 use crate::track::RaceTrack;
 use race_protocol::ids::RaceItemId;
 
@@ -552,10 +552,7 @@ impl AutoUseTickInput<'_, '_> {
     fn sorted_ducks(&self) -> Vec<usize> {
         let mut order: Vec<usize> = (0..self.ducks.len()).collect();
         v8_sort_by(&mut order, |&left, &right| {
-            id_cmp(
-                self.ducks[left].player_id.as_str(),
-                self.ducks[right].player_id.as_str(),
-            )
+            duck_order_cmp(self.ducks, left, right)
         });
         order
     }

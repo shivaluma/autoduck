@@ -88,7 +88,15 @@ pub fn read_race<'c>(cache: &'c mut DirectorCache, ducks: &[DuckPhysicsState]) -
             ducks.iter().filter(|duck| !duck.finished).collect();
         v8_sort_by(&mut racing, |left, right| {
             cmp_f64_js(right.progress, left.progress)
-                .then_with(|| id_cmp(left.player_id.as_str(), right.player_id.as_str()))
+                // Level on progress: the TS engine took the lower id; since
+                // S3.18 the (seeded) duck order stands (the sort is stable).
+                .then_with(|| {
+                    if crate::TS_COMPAT {
+                        id_cmp(left.player_id.as_str(), right.player_id.as_str())
+                    } else {
+                        core::cmp::Ordering::Equal
+                    }
+                })
         });
         let first = racing.first().copied();
         let second = racing.get(1).copied();

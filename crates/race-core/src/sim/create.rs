@@ -125,6 +125,18 @@ pub fn create_simulation(
             config.players[right].player_id.as_str(),
         )
     });
+    // S3.18: the order of `ducks` decides every tie the simulation breaks by
+    // "the first duck in the list" (who an attack picks among equal targets,
+    // who is served first on the same tick). Sorted by id, it gave the same
+    // people the short end every week; drawn from the seed, it is a new
+    // order every race. `ts-compat` keeps the id order of the TS engine.
+    if !crate::TS_COMPAT {
+        let mut order_rng = create_race_rng(config.seed.as_str(), "duck-order");
+        for index in (1..sorted_players.len()).rev() {
+            let swap = order_rng.index(index + 1);
+            sorted_players.swap(index, swap);
+        }
+    }
     let mut start_rng = create_race_rng(config.seed.as_str(), "track:start");
     let mut lateral_slots: Vec<usize> = (0..sorted_players.len()).collect();
     for index in (1..lateral_slots.len()).rev() {

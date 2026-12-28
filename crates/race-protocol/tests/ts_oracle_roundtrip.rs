@@ -132,7 +132,8 @@ fn every_ts_event_type_has_a_variant_in_schema_order() {
         [
             "RIVER_EVENT_WARNING",
             "RIVER_EVENT_STARTED",
-            "RIVER_EVENT_ENDED"
+            "RIVER_EVENT_ENDED",
+            "RIVER_EVENT_BEAT"
         ]
     );
     assert_eq!(ts.len(), 69);
@@ -196,6 +197,9 @@ const HANDWRITTEN: &[&str] = &[
     r#"{"raceId":"7","type":"RIVER_EVENT_WARNING","tick":1300,"timestampWithinRaceMs":21666.666666666668,"metadata":{"kind":"WHIRLPOOL","slot":0,"startTick":1450,"warningSeconds":2.5,"durationSeconds":2.2}}"#,
     r#"{"raceId":"7","type":"RIVER_EVENT_STARTED","tick":1450,"timestampWithinRaceMs":24166.666666666668,"metadata":{"kind":"WHIRLPOOL","slot":0,"endTick":1582,"durationSeconds":2.2,"effects":[{"playerId":"1","multiplier":0.78},{"playerId":"4","multiplier":0.9}]}}"#,
     r#"{"raceId":"7","type":"RIVER_EVENT_ENDED","tick":1582,"timestampWithinRaceMs":26366.666666666668,"metadata":{"kind":"WHIRLPOOL","slot":0}}"#,
+    // S3.18: a beat inside a running river event.
+    r#"{"raceId":"7","type":"RIVER_EVENT_BEAT","tick":1500,"timestampWithinRaceMs":25000,"sourcePlayerId":"3","targetPlayerId":"5","metadata":{"kind":"TICKET_P0","slot":0,"beat":"PASS","value":4.25}}"#,
+    r#"{"raceId":"7","type":"RIVER_EVENT_BEAT","tick":1500,"timestampWithinRaceMs":25000,"metadata":{"kind":"ROLLBACK","slot":0,"beat":"REWIND","value":3}}"#,
     // items/engine.ts:420 (replacement) and auto-use/execute.ts:155 (intact bubble)
     r#"{"raceId":"7","type":"SPEED_BOOST_QUEUED","tick":300,"timestampWithinRaceMs":5000,"sourcePlayerId":"1","metadata":{"itemId":"NITRO","durationSeconds":1.8,"multiplier":1.25,"replacedPrevious":true,"replacedItemId":"PADDLE_BURST"}}"#,
     r#"{"raceId":"7","type":"BUBBLE_POPPED","tick":300,"timestampWithinRaceMs":5000,"sourcePlayerId":"2","targetPlayerId":"1","metadata":{"blocked":"QUACK_HORN","intact":true}}"#,

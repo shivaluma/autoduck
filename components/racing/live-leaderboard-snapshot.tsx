@@ -1,6 +1,8 @@
 import { useMemo } from 'react'
-import type { DuckSnapshot, RaceItemId, WildItemId } from '@/src/engine/protocol'
+import type { DuckSnapshot, RaceItemId } from '@/src/engine/protocol'
 import { Season3Avatar } from '@/components/season3-avatar'
+import { dangerZone, readChaosSetup } from '@/src/race/danger-zone'
+import { DANGER_ARM_PROGRESS, DANGER_ZONE_NOTE, EMPHASIS, TEAM_NAMES, cardRuleLine, pairLetter } from './race-director'
 
 export type LeaderboardPlayer = {
   playerId: string
@@ -48,11 +50,20 @@ export function LiveLeaderboardSnapshot({
   ducks,
   highlightPlayerId,
   isLive = false,
+  chaos,
 }: {
   players: LeaderboardPlayer[]
   ducks?: DuckSnapshot[]
   highlightPlayerId?: string | null
   isLive?: boolean
+  /**
+   * The race's Chaos card (`RaceConfig.chaosConfig`, or just its type): the danger zone follows it, the same
+   * way the canvas does (src/race/danger-zone.ts). It is race position under the card, not who ends up with
+   * the Scar (Shields and Luật rừng are applied after the race), and before the final stretch it is only a
+   * muted note on the rows. Left out, `null`, or a card that cannot be resolved (a group card without its
+   * groups): no danger rows and no danger label. The board never guesses.
+   */
+  chaos?: unknown
 }) {
   const playerMap = useMemo(() => new Map(players.map((p) => [p.playerId, p])), [players])
 
@@ -96,7 +107,29 @@ export function LiveLeaderboardSnapshot({
   const officialStandings = useMemo(() => standings.filter((s) => !s.isGhost), [standings])
   const ghostStandings = useMemo(() => standings.filter((s) => s.isGhost), [standings])
 
-  const bottomCutoffRank = Math.max(1, officialStandings.length - 1)
+  const chaosKey = chaos === undefined || chaos === null ? null : JSON.stringify(chaos)
+  const setup = useMemo(() => (chaosKey === null ? null : readChaosSetup(JSON.parse(chaosKey))), [chaosKey])
+  const danger = useMemo(() => {
+    if (!setup || !ducks || ducks.length === 0) return null
+    // Off the line the order is only the ids': nobody is losing yet.
+    if (!officialStandings.some((duck) => duck.progress >= DANGER_ARM_PROGRESS)) return null
+    const zone = dangerZone(setup, officialStandings)
+    if (!zone) return null
+    // Half-way round the order says little about the result: the zone is spelled out from the final stretch on.
+    const loud = officialStandings.some((duck) => duck.progress >= EMPHASIS.from)
+    // On the bubble: the ducks the closest duel would drop in (the canvas marks the same ones).
+    return { loud, losers: new Set(zone.losers), bubble: new Set(!loud || setup.type === 'CONSTRUCTORS' ? [] : zone.duels[0]?.enter ?? []) }
+  }, [ducks, officialStandings, setup])
+  const groupLabels = useMemo(() => {
+    const labels = new Map<string, string>()
+    if (!setup) return labels
+    setup.groups.forEach((group, index) => {
+      for (const playerId of group) labels.set(playerId, setup.type === 'CONSTRUCTORS' ? `Đội ${TEAM_NAMES[index % 2]}` : `Cặp ${pairLetter(index)}`)
+    })
+    if (setup.type === 'BOUNTY_HUNT' && setup.targetPlayerId) labels.set(setup.targetPlayerId, '🎯 Wanted')
+    return labels
+  }, [setup])
+  const wantedName = setup?.type === 'BOUNTY_HUNT' ? playerMap.get(setup.targetPlayerId ?? '')?.name : undefined
 
   return (
     <section className="gx-panel p-5">
@@ -109,17 +142,26 @@ export function LiveLeaderboardSnapshot({
             🏆 Bảng Xếp Hạng Vịt ({officialStandings.length})
           </h2>
         </div>
-        <div className="flex items-center gap-2 text-xs font-bold text-white/50">
-          <span className="flex items-center gap-1">
-            <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" />
-            Top 2 cuối (Nguy cơ bị làm Dzịt)
-          </span>
-        </div>
+        {setup !== null && (
+          <div className="flex items-center gap-2 text-xs font-bold text-white/50">
+            <span className="flex items-center gap-1">
+              <span className="inline-block h-2.5 w-2.5 rounded-full bg-rose-500" />
+              {cardRuleLine(setup, officialStandings.length, wantedName)} · {DANGER_ZONE_NOTE}
+            </span>
+          </div>
+        )}
       </div>
 
       <div className="mt-4 space-y-2">
-        {officialStandings.map((duck) => {
-          const isDangerZone = duck.rank >= bottomCutoffRank && officialStandings.length > 2
+        {officialStandings.map((duck, index) => {
+          // Ghosts are outside the standings: an official duck's place is its place among official ducks.
+          const place = ducks && ducks.length > 0 ? index + 1 : duck.rank
+          const inZone = danger?.losers.has(duck.playerId) === true
+          // Before the final stretch the zone is a muted note, not a red row.
+          const isQuietZone = inZone && danger?.loud !== true
+          const isDangerZone = inZone && !isQuietZone
+          const isBubble = !isDangerZone && danger?.bubble.has(duck.playerId) === true
+          const groupLabel = groupLabels.get(duck.playerId)
           const isHighlighted = duck.playerId === highlightPlayerId
           const speedPct = Math.round(duck.speed * 100)
           const isFast = speedPct > 105
@@ -133,25 +175,27 @@ export function LiveLeaderboardSnapshot({
                   ? 'border-[var(--color-ggd-gold)] bg-[var(--color-ggd-gold)]/15 shadow-[0_0_15px_rgba(255,204,0,0.15)]'
                   : isDangerZone
                     ? 'border-rose-500/35 bg-rose-500/10'
-                    : 'border-white/10 bg-black/20 hover:border-white/25'
+                    : isBubble
+                      ? 'border-amber-400/30 bg-amber-400/5'
+                      : 'border-white/10 bg-black/20 hover:border-white/25'
               }`}
             >
               {/* Rank & Avatar */}
               <div className="flex items-center gap-3">
                 <span
                   className={`flex h-8 w-8 items-center justify-center rounded-xl font-display text-lg font-black ${
-                    duck.rank === 1
-                      ? 'bg-[var(--color-ggd-gold)] text-[var(--color-ggd-outline)]'
-                      : duck.rank === 2
-                        ? 'bg-slate-300 text-slate-900'
-                        : duck.rank === 3
-                          ? 'bg-amber-700 text-white'
-                          : isDangerZone
-                            ? 'bg-rose-500 text-white'
+                    isDangerZone
+                      ? 'bg-rose-500 text-white'
+                      : place === 1
+                        ? 'bg-[var(--color-ggd-gold)] text-[var(--color-ggd-outline)]'
+                        : place === 2
+                          ? 'bg-slate-300 text-slate-900'
+                          : place === 3
+                            ? 'bg-amber-700 text-white'
                             : 'bg-white/10 text-white/70'
                   }`}
                 >
-                  {duck.rank}
+                  {place}
                 </span>
 
                 <Season3Avatar name={duck.name} avatarUrl={duck.avatarUrl} size={36} />
@@ -165,9 +209,10 @@ export function LiveLeaderboardSnapshot({
                       </span>
                     )}
                   </div>
-                  {isDangerZone && (
-                    <span className="text-[10px] font-bold text-rose-400">⚠️ Vùng nguy hiểm</span>
-                  )}
+                  {groupLabel && <span className="mr-1.5 text-[10px] font-bold text-white/55">{groupLabel}</span>}
+                  {isDangerZone && <span className="text-[10px] font-bold text-rose-400">⚠️ Vùng nguy hiểm</span>}
+                  {isQuietZone && <span className="text-[10px] font-bold text-white/45">Vùng nguy hiểm (tạm tính)</span>}
+                  {isBubble && <span className="text-[10px] font-bold text-amber-300">Sát vạch</span>}
                 </div>
               </div>
 

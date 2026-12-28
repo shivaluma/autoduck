@@ -27,7 +27,7 @@ use crate::items::{
 use crate::js_sort::v8_sort_by;
 use crate::math::{abs, ceil, js_max, js_min};
 use crate::pickups::{WildUseInput, WildUseMode, activate_wild_item};
-use crate::sim::{DuckPhysicsState, Emitter, id_cmp, id_set_has};
+use crate::sim::{DuckPhysicsState, Emitter, duck_order_cmp, id_set_has};
 
 /// The `executeMetadata` of a rocket (`arbiter.ts:113-117`): spread into
 /// `ROCKET_FIRED` for prep rockets.
@@ -412,10 +412,7 @@ fn execute_prep_horn(
     let mut landed = 0_u32;
     let mut momentum_stolen = false;
     v8_sort_by(&mut nearby, |&left, &right| {
-        id_cmp(
-            ducks[left].player_id.as_str(),
-            ducks[right].player_id.as_str(),
-        )
+        duck_order_cmp(ducks, left, right)
     });
     let direction = f64::from(side.sign());
     for &target_index in &nearby {

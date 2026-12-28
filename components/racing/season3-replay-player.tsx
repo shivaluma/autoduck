@@ -60,15 +60,23 @@ export function Season3ReplayPlayer({
   const finishedRef = useRef(false)
   const combatAnalytics = useMemo(() => extractCombatEncounters(stored.timeline, players), [stored.timeline, players])
 
+  // The card for the danger zone: the stored config's, with its groups or target; without a config, the
+  // bare type the resolution recorded (enough for the cards that need nothing else, nothing for the others).
+  const resolvedChaosType = useMemo(() => {
+    const type = stored.meta.find((event) => event.type === 'CHAOS_RESOLVED')?.metadata.chaosType
+    return typeof type === 'string' ? type : undefined
+  }, [stored.meta])
+  const chaos = config?.chaosConfig ?? resolvedChaosType
+
   const source = useMemo<RaceSource | null>(() => {
     if (plan === 'track' && trackState.status === 'ready') {
-      return { kind: 'recording', track: trackState.track, events: stored.engine, geometry: trackState.geometry, chaosType: config?.chaosConfig?.type }
+      return { kind: 'recording', track: trackState.track, events: stored.engine, geometry: trackState.geometry, chaosType: config?.chaosConfig?.type ?? resolvedChaosType, chaosConfig: config?.chaosConfig }
     }
     if (plan === 'sim' && config) {
       return { kind: 'sim', config, manualInputs: manualInputsFromEvents(stored.engine), endTick: raceFinishedTick(stored.engine) }
     }
     return null
-  }, [config, plan, stored.engine, trackState])
+  }, [config, plan, resolvedChaosType, stored.engine, trackState])
   const sourceEndTick = source?.kind === 'recording' ? source.track.lastTick : source?.kind === 'sim' ? source.endTick ?? null : null
   const knownEndTick = endTick ?? sourceEndTick
 
@@ -170,7 +178,7 @@ export function Season3ReplayPlayer({
 
       <div className="relative">
         {source
-          ? <PhaserRaceCanvas key={`${raceId}-${source.kind}`} raceId={raceId} players={players} source={source} replaySpeed={speed} replayPaused={!started || paused} seekRequest={seekRequest} onReplayInspect={inspect} />
+          ? <PhaserRaceCanvas key={`${raceId}-${source.kind}`} raceId={raceId} players={players} source={source} chaosType={resolvedChaosType} replaySpeed={speed} replayPaused={!started || paused} seekRequest={seekRequest} onReplayInspect={inspect} />
           : <div className="grid aspect-[16/9] max-h-[640px] min-h-[360px] w-full place-items-center rounded-3xl border-4 border-[var(--color-ggd-outline)] bg-[#2f7a46] text-sm font-black text-white/70">Đang tải bản ghi race…</div>}
         {source && !started && <button onClick={play} className="absolute inset-0 z-10 m-auto h-20 w-52 rounded-2xl border-4 border-[var(--color-ggd-outline)] bg-[var(--color-ggd-gold)] gx-title text-2xl text-[var(--color-ggd-outline)] shadow-[0_7px_0_var(--color-ggd-outline)] transition hover:scale-105">▶ PLAY REPLAY</button>}
       </div>
@@ -233,7 +241,7 @@ export function Season3ReplayPlayer({
         </div>
 
         {activeTab === 'leaderboard' && (
-          <LiveLeaderboardSnapshot players={players} ducks={latestDucks} />
+          <LiveLeaderboardSnapshot players={players} ducks={latestDucks} chaos={chaos} />
         )}
         {activeTab === 'combat' && (
           <CombatEncountersPanel events={stored.timeline} players={players} />

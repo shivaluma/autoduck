@@ -1,0 +1,46 @@
+drama S3.18 62fed3b3ad6b: 8000 races of 8 ducks (chance: win 12.5 %, last 12.5 %)
+
+| Leader at | leader wins % | last stays last % | winner was bottom half % | loser was top half % | order ρ |
+|---|---|---|---|---|---|
+| 25 % | 12.3 | 7.5 | 50.5 | 60.3 | -0.087 |
+| 50 % | 20.2 | 13.3 | 40.0 | 48.6 | 0.086 |
+| 75 % | 30.6 | 18.9 | 26.4 | 39.7 | 0.257 |
+| 90 % | 54.8 | 38.2 | 7.7 | 15.5 | 0.601 |
+| 97 % | 83.7 | 68.7 | 0.1 | 1.4 | 0.889 |
+
+Innate speed (decided by the seed before the start): fastest duck wins 13.3 %, slowest finishes last 13.4 %, order ρ 0.016.
+Lead changes: mean 4.27 (1.26 after 75 %). Last-place changes: mean 6.45 (2.95 after 75 %).
+No late lead change: 27.4 % of races. No late last-place change: 14.9 %.
+Finish gaps (median): 1st to 2nd 343 ms, last to second-last 344 ms, first to last 2.23 s. Photo finishes (< 150 ms): for the win 24.8 %, for last 25.1 %.
+Biggest swing from halfway to the line: mean 5.30 places.
+The mid-race event starts with the leader at 49.4 % (median; latest 59.1 %); it starts in 100.0 % of races and runs to its end in 100.0 %.
+The final-stretch event starts with the leader at 83.4 % (median; latest 89.8 %); it starts in 100.0 % of races and runs to its end in 100.0 %.
+
+| Mid-race event | races | places moved per duck | leader at 75 % wins % | last at 75 % stays last % | order ρ at 75 % | late lead / last changes |
+|---|---|---|---|---|---|---|
+| FLASH_FLOOD | 988 | 0.58 | 23.3 | 17.1 | 0.183 | 1.37 / 2.84 |
+| WHIRLPOOL | 969 | 0.44 | 26.9 | 16.8 | 0.228 | 1.31 / 3.56 |
+| GUST | 954 | 0.51 | 36.3 | 19.8 | 0.299 | 1.17 / 3.41 |
+| BREAD_RAIN | 991 | 0.50 | 31.1 | 17.6 | 0.240 | 1.31 / 3.29 |
+| CROCODILE | 950 | 0.52 | 31.2 | 17.9 | 0.244 | 1.29 / 1.62 |
+| MOTHER_DUCK | 633 | 0.15 | 15.3 | 12.5 | 0.047 | 1.55 / 3.85 |
+| TICKET_P0 | 967 | 0.89 | 37.0 | 21.2 | 0.334 | 1.16 / 3.02 |
+| QUACKEN | 770 | 0.67 | 36.8 | 24.4 | 0.361 | 1.09 / 2.59 |
+| UFO | 546 | 0.72 | 34.4 | 23.3 | 0.357 | 1.16 / 2.41 |
+| ROLLBACK | 232 | 0.43 | 34.5 | 22.0 | 0.308 | 1.18 / 2.73 |
+
+| Final-stretch event | races | places moved per duck | leader at 75 % wins % | last at 75 % stays last % | order ρ at 75 % | late lead / last changes |
+|---|---|---|---|---|---|---|
+| FLASH_FLOOD | 1552 | 0.79 | 28.0 | 18.2 | 0.216 | 1.29 / 1.58 |
+| WHIRLPOOL | 1563 | 0.55 | 25.3 | 23.5 | 0.250 | 1.40 / 1.44 |
+| GUST | 1202 | 0.67 | 32.8 | 23.3 | 0.364 | 1.15 / 1.39 |
+| BREAD_RAIN | 1047 | 0.67 | 36.7 | 19.8 | 0.296 | 1.09 / 1.59 |
+| CROCODILE | 1344 | 0.69 | 35.7 | 16.4 | 0.309 | 1.15 / 9.80 |
+| MOTHER_DUCK | 1292 | 0.21 | 27.8 | 12.2 | 0.128 | 1.42 / 1.87 |
+
+| Singled out by an event | ducks | wins % | top half % | bottom two % | last % | mean final rank |
+|---|---|---|---|---|---|---|
+| QUACKEN: a flung duck | 1159 | 30.2 | 73.8 | 10.7 | 4.3 | 3.17 |
+| QUACKEN: a slammed duck | 1151 | 2.4 | 25.4 | 46.2 | 24.8 | 5.84 |
+| TICKET_P0: the holder at the blow | 967 | 4.2 | 29.0 | 44.2 | 24.3 | 5.65 |
+| UFO: an abducted duck | 1092 | 23.7 | 48.0 | 34.8 | 22.3 | 4.56 |

@@ -12,7 +12,7 @@ import {
 } from '@/src/race/live-sync'
 import type { RaceWorld } from '@/src/race/types'
 import { createLiveSimDriver, type LiveSimDriver } from './sim-driver'
-import { connectSnapshotDriverV2, type EventSourceLike } from './snapshot-driver'
+import { chaosConfigOf, connectSnapshotDriverV2, type EventSourceLike } from './snapshot-driver'
 
 /**
  * A running race, re-simulated in the browser (WASM engine in a Web Worker): catch up silently to the
@@ -193,7 +193,8 @@ export async function loadLiveEngine(): Promise<LiveEngine | null> {
 
 /** The scene operations the v2 live view uses (DuckRaceScene implements them). */
 export interface LiveScene {
-  applyWorld(world: RaceWorld, options?: { snap?: boolean }): void
+  /** `tick`: the world's tick (the canvas's director paces itself by it). */
+  applyWorld(world: RaceWorld, options?: { snap?: boolean }, tick?: number): void
   applyEvent(event: RaceEvent, options?: { silent?: boolean }): void
   /** Snapshot mode: draw this world on the next frame (older ticks are dropped). */
   queueWorld(world: RaceWorld, tick: number): void
@@ -201,6 +202,8 @@ export interface LiveScene {
   showLiveCountdown(endsInMs: number): void
   /** Catch-up progress in [0, 1], or null to hide it. */
   setCatchUp(progress: number | null): void
+  /** The race's chaos config (from hello/start `configJcs`), for the canvas's danger zone. Presentation only. */
+  setChaosConfig?(chaosConfig: unknown): void
 }
 
 export type LiveViewMode = 'connecting' | 'waiting' | 'live' | 'snapshot' | 'ended'
@@ -306,6 +309,7 @@ export function connectLiveV2(options: ConnectLiveV2Options): () => void {
       },
       event: (event) => scene.applyEvent(event),
       countdown: (endsInMs) => scene.showLiveCountdown(endsInMs),
+      chaos: (chaosConfig) => scene.setChaosConfig?.(chaosConfig),
       finished: ended,
     }, { openStream })
   }
@@ -368,7 +372,7 @@ export function connectLiveV2(options: ConnectLiveV2Options): () => void {
         const result = await handle.advance(step.tick, { hash: step.hash })
         if (!active || !handle) return
         const commands = sync.stepped(result.tick, result.hash, result.finished)
-        scene.applyWorld(result.world, step.silent ? { snap: true } : undefined)
+        scene.applyWorld(result.world, step.silent ? { snap: true } : undefined, result.tick)
         for (const event of result.events) scene.applyEvent(event, step.silent ? { silent: true } : undefined)
         scene.setCatchUp(sync.catchUpProgress())
         options.onFrame?.({ tick: result.tick, ducks: result.world.ducks, events: result.events, mode: 'live' })
@@ -385,6 +389,10 @@ export function connectLiveV2(options: ConnectLiveV2Options): () => void {
 
   const dispatch = (type: string, data: unknown, at: number) => {
     if (!sync) return
+    if (type === 'hello' || type === 'start') {
+      const chaosConfig = chaosConfigOf((data as { configJcs?: unknown } | null)?.configJcs)
+      if (chaosConfig !== undefined) scene.setChaosConfig?.(chaosConfig)
+    }
     let commands: LiveSyncCommand[] = []
     if (type === 'hello') {
       commands = sync.hello(data as LiveHelloFrame, at)

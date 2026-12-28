@@ -37,7 +37,7 @@ use super::state::{BananaRuntime, ItemRaceState, ProjectileSource, RocketRuntime
 use crate::js_sort::v8_sort_by;
 use crate::math::{abs, cmp_f64_js, js_max, js_min};
 use crate::pickups::config::pickup_balance;
-use crate::sim::{DuckPhysicsState, Emitter, id_cmp, id_set_has};
+use crate::sim::{DuckPhysicsState, Emitter, duck_order_cmp, id_set_has};
 
 /// `(left, right) => left.id - right.id`, in place.
 fn sort_by_object_id<T>(items: &mut [T], id: impl Fn(&T) -> u32) {
@@ -84,12 +84,8 @@ fn retarget_wild_rocket(
         })
         .collect();
     v8_sort_by(&mut candidates, |&left, &right| {
-        cmp_f64_js(ducks[left].progress, ducks[right].progress).then_with(|| {
-            id_cmp(
-                ducks[left].player_id.as_str(),
-                ducks[right].player_id.as_str(),
-            )
-        })
+        cmp_f64_js(ducks[left].progress, ducks[right].progress)
+            .then_with(|| duck_order_cmp(ducks, left, right))
     });
     candidates.first().copied()
 }
@@ -453,10 +449,7 @@ pub fn update_bananas(
             })
             .collect();
         v8_sort_by(&mut candidates, |&left, &right| {
-            id_cmp(
-                ducks[left].player_id.as_str(),
-                ducks[right].player_id.as_str(),
-            )
+            duck_order_cmp(ducks, left, right)
         });
         let Some(target) = candidates
             .into_iter()

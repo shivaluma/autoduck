@@ -82,6 +82,25 @@ pub fn id_cmp(left: &str, right: &str) -> Ordering {
     }
 }
 
+/// The order of two ducks wherever the simulation has to serve, check or
+/// prefer one duck before another and nothing else tells them apart: their
+/// places in `ducks`. Since S3.18 that order is drawn from the seed
+/// (`create_simulation`), so no player id is favoured from race to race.
+/// `ts-compat` compares the ids, as the TS engine did (the same order there:
+/// its `ducks` are sorted by id).
+#[inline]
+#[must_use]
+pub fn duck_order_cmp(ducks: &[DuckPhysicsState], left: usize, right: usize) -> Ordering {
+    if crate::TS_COMPAT {
+        id_cmp(
+            ducks[left].player_id.as_str(),
+            ducks[right].player_id.as_str(),
+        )
+    } else {
+        left.cmp(&right)
+    }
+}
+
 /// A JS `Map<string, V>` keyed by player id: insertion-ordered, with
 /// `Map.set` semantics (an existing key keeps its position). Lobbies hold at
 /// most 16 ducks, so lookups are linear scans.

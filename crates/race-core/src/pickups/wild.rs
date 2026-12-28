@@ -35,7 +35,7 @@ use crate::items::engine::{
 use crate::items::{BananaRuntime, ItemRaceState, ProjectileSource, RocketRuntime};
 use crate::js_sort::v8_sort_by;
 use crate::math::{abs, js_max, js_min};
-use crate::sim::{DuckPhysicsState, Emitter, EventLog, id_cmp, id_set_has};
+use crate::sim::{DuckPhysicsState, Emitter, EventLog, duck_order_cmp, id_set_has};
 
 /// `'MANUAL' | 'AUTO'`. `Auto` carries the `candidate.reason` that the
 /// `executeWildAction` emit wrapper adds to every event (module docs).
@@ -354,10 +354,7 @@ fn use_quack_horn(
             is_ghost,
         );
         v8_sort_by(&mut nearby, |&left, &right| {
-            id_cmp(
-                ducks[left].player_id.as_str(),
-                ducks[right].player_id.as_str(),
-            )
+            duck_order_cmp(ducks, left, right)
         });
         (side, nearby)
     };

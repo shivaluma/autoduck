@@ -56,7 +56,7 @@ cargo run -p race-cli --release -- golden check      # frozen digests per versio
 cargo run -p race-cli --release -- golden freeze     # after a version bump only; never rewrites a frozen digest
 cargo run -p race-cli --release -- corpus pin --check
 cargo run -p race-cli --release -- fuzz --cases 2000 [--adversarial]
-cargo run -p race-cli --release -- balance mixed|matrix|wild|drama|run|compare ...   # see docs/balance/README.md
+cargo run -p race-cli --release -- balance mixed|matrix|wild|drama|fairness|run|compare ...   # see docs/balance/README.md
 
 docker build -t autoduck .   # production image
 ```
@@ -90,4 +90,4 @@ The catalog is `lib/cosmetics/catalog.ts`; hand-drawn SVG art is in `scripts/cos
 
 Race FX are hand-drawn SVG in `scripts/race-fx/art.ts`, listed in `lib/race-fx/manifest.ts` and baked to sprite sheets with `pnpm race:fx`. Preview at `/dev/race-fx`. Phaser glue: `components/racing/race-fx.ts`. Details: `docs/race-fx.md`.
 
-Other docs: `docs/balance/README.md`, `docs/race-pickups.md`, `docs/COSMETIC_SIMULATION.md`, `docs/duck-avatar-art-system.md`.
+Other docs: `docs/2027/` (the 2027 edition: design, mechanics contract, fairness, release notes), `docs/balance/README.md`, `docs/race-pickups.md`, `docs/COSMETIC_SIMULATION.md`, `docs/duck-avatar-art-system.md`.

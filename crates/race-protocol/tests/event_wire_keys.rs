@@ -299,6 +299,12 @@ const WIRE_KEYS: &[Row] = &[
         &[],
     ),
     row("RIVER_EVENT_ENDED", &["kind", "slot"], &[], &[]),
+    row(
+        "RIVER_EVENT_BEAT",
+        &["kind", "slot", "beat", "value"],
+        &[],
+        &[],
+    ),
 ];
 
 /// A valid sample value for `key` in an event of type `ty`.
@@ -312,6 +318,9 @@ fn sample(ty: &str, key: &str) -> Value {
             json!("NITRO")
         }
         ("AI_INTENT", "itemId") => json!("MINI_ROCKET"),
+        ("RIVER_EVENT_BEAT", "kind") => json!("TICKET_P0"),
+        (_, "beat") => json!("PASS"),
+        ("RIVER_EVENT_BEAT", "value") => json!(3.4),
         (_, "kind") => json!("FLASH_FLOOD"),
         (_, "effects") => json!([{"playerId": "2", "multiplier": 1.08}]),
         (_, "slot" | "startTick" | "endTick") => json!(1),

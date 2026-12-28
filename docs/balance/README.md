@@ -12,6 +12,10 @@ output does not depend on the thread count:
 - `race-cli balance wild --seeds N`: the paired wild-item value audit.
 - `race-cli balance drama --races N`: how predictable a race is while it runs (leader / last place at each
   checkpoint against the result, late lead and last-place changes, photo finishes); see `docs/balance/S3.17.md`.
+- `race-cli balance fairness --races N [--players P]`: identical ducks, only the seed changes. Per roster slot: wins,
+  last places, bottom-two finishes, each tested against the uniform distribution; the loser pairs; who the river
+  events single out; timeouts and invalid results. Run it after any change that orders or picks ducks; see
+  `docs/balance/S3.18.md` and `docs/2027/09-fairness-and-randomness.md`.
 - `race-cli balance run` / `balance compare`: the paired before/after report of one engine change
   (`docs/balance/S3.16.md`). Compare treatments on identical seeds and lobbies.
 - `race-cli compare ts.json rs.json`: gate G3 against the TS S3.15 baseline (history; the TS side is retired).
@@ -29,7 +33,7 @@ Old races are not affected by a bump: they replay from their stored DTRK/1 track
 
 ## Write-ups
 
-Each balance version is documented in `docs/balance/<version>.md` (`S3.12.md` … `S3.17.md`), with raw outputs in
+Each balance version is documented in `docs/balance/<version>.md` (`S3.12.md` … `S3.18.md`), with raw outputs in
 `artifacts/balance-<version>/` (for example `artifacts/balance-s3-16/`).
 
 ## The TS engine (retired)

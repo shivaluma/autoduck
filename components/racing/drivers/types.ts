@@ -1,4 +1,4 @@
-import type { RaceConfig, RaceEvent, RecordedWildItemInput } from '@/src/engine/protocol'
+import type { RaceChaosConfig, RaceConfig, RaceEvent, RecordedWildItemInput } from '@/src/engine/protocol'
 import type { DecodedReplayTrack } from '@/src/race/replay-track/decode'
 import type { RaceWorld, TrackGeometryFile } from '@/src/race/types'
 
@@ -49,7 +49,15 @@ export interface SnapshotSink {
  *   hello.engineBuildId matches, otherwise (or after a desync) the server's snapshots
  */
 export type RaceSource =
-  | { kind: 'recording'; track: DecodedReplayTrack; events: readonly RaceEvent[]; geometry?: TrackGeometryFile | null; chaosType?: string }
+  | {
+    kind: 'recording'
+    track: DecodedReplayTrack
+    events: readonly RaceEvent[]
+    geometry?: TrackGeometryFile | null
+    chaosType?: string
+    /** The stored config's chaos card with its groups or target: the canvas's danger zone needs them for DUO, CONSTRUCTORS and BOUNTY_HUNT. */
+    chaosConfig?: RaceChaosConfig | null
+  }
   | {
     kind: 'sim'
     config: RaceConfig

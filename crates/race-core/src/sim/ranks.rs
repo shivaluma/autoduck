@@ -35,7 +35,15 @@ pub fn rank_order(left: &DuckPhysicsState, right: &DuckPhysicsState) -> Ordering
 pub fn update_ranks(ducks: &mut [DuckPhysicsState]) {
     let mut ordered: Vec<usize> = (0..ducks.len()).collect();
     v8_sort_by(&mut ordered, |&left, &right| {
-        rank_order(&ducks[left], &ducks[right])
+        let (first, second) = (&ducks[left], &ducks[right]);
+        if !crate::TS_COMPAT && !first.finished && !second.finished {
+            // S3.18: two racing ducks level on progress (the start line)
+            // rank in the seeded duck order, not by id. Finish-time ties
+            // keep the id order of the official standings.
+            cmp_f64_js(second.progress, first.progress).then_with(|| left.cmp(&right))
+        } else {
+            rank_order(first, second)
+        }
     });
     for (rank, &index) in ordered.iter().enumerate() {
         ducks[index].current_rank = u32::try_from(rank + 1).expect("rank fits in u32");

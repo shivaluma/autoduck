@@ -46,7 +46,9 @@ use crate::items::{
 use crate::js_sort::v8_sort_by;
 use crate::math::{abs, cmp_f64_js, js_clamp, js_max, js_min, js_sign};
 use crate::rng::{DeterministicRng, create_race_rng, engine_stream};
-use crate::sim::{DuckPhysicsState, Emitter, EngineMath, LootPick, id_cmp, id_set_has};
+use crate::sim::{
+    DuckPhysicsState, Emitter, EngineMath, LootPick, duck_order_cmp, id_cmp, id_set_has,
+};
 
 /// `'front' | 'middle' | 'back'`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -167,12 +169,8 @@ pub fn nearest_ahead(
         })
         .collect();
     v8_sort_by(&mut candidates, |&left, &right| {
-        cmp_f64_js(ducks[left].progress, ducks[right].progress).then_with(|| {
-            id_cmp(
-                ducks[left].player_id.as_str(),
-                ducks[right].player_id.as_str(),
-            )
-        })
+        cmp_f64_js(ducks[left].progress, ducks[right].progress)
+            .then_with(|| duck_order_cmp(ducks, left, right))
     });
     candidates.first().copied()
 }
@@ -464,7 +462,7 @@ pub fn collect_pickups(
                         crossing_fraction(right_duck, pickup.progress),
                     )
                 })
-                .then_with(|| id_cmp(left_duck.player_id.as_str(), right_duck.player_id.as_str()))
+                .then_with(|| duck_order_cmp(ducks, left, right))
         });
         let Some(&collector_index) = eligible.first() else {
             continue;
@@ -531,10 +529,7 @@ pub fn resolve_hazards(
             .filter(|&index| !ducks[index].finished)
             .collect();
         v8_sort_by(&mut order, |&left, &right| {
-            id_cmp(
-                ducks[left].player_id.as_str(),
-                ducks[right].player_id.as_str(),
-            )
+            duck_order_cmp(ducks, left, right)
         });
         for index in order {
             let duck = &ducks[index];
@@ -596,11 +591,15 @@ pub fn resolve_hazards(
             );
             let duck = &mut ducks[index];
             let direction = if duck.lateral_offset == hazard.lateral_offset {
-                if id_cmp(duck.player_id.as_str(), &hazard.id) == Ordering::Less {
-                    -1.0
+                // Dead centre: the TS engine compared the player id with the
+                // hazard id. Since S3.18 no id decides: the duck's place in
+                // the (seeded) duck order does.
+                let left = if crate::TS_COMPAT {
+                    id_cmp(duck.player_id.as_str(), &hazard.id) == Ordering::Less
                 } else {
-                    1.0
-                }
+                    index % 2 == 0
+                };
+                if left { -1.0 } else { 1.0 }
             } else {
                 js_sign(duck.lateral_offset - hazard.lateral_offset)
             };

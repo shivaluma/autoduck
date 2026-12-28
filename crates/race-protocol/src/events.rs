@@ -168,6 +168,46 @@ crate::wire_enum! {
         Whirlpool => "WHIRLPOOL",
         Gust => "GUST",
         BreadRain => "BREAD_RAIN",
+        /// S3.18: whoever is last is chased and sprints.
+        Crocodile => "CROCODILE",
+        /// S3.18: every duck swims at one pace, two abreast.
+        MotherDuck => "MOTHER_DUCK",
+        /// S3.18: a hot potato with a fuse.
+        TicketP0 => "TICKET_P0",
+        /// S3.18: grabbed ducks are flung forward or slammed down.
+        Quacken => "QUACKEN",
+        /// S3.18: pairs of ducks swap places.
+        Ufo => "UFO",
+        /// S3.18: every duck rewinds along its own path.
+        Rollback => "ROLLBACK",
+    }
+}
+
+crate::wire_enum! {
+    /// Something that happens inside a river event (S3.18,
+    /// `RIVER_EVENT_BEAT`).
+    pub enum RiverBeat {
+        /// At the announcement: the source duck (for the UFO, the source
+        /// and target pair) is who the event will single out when it starts.
+        Mark => "MARK",
+        /// UFO: a pair is taken (source and target are the pair).
+        Abduct => "ABDUCT",
+        /// UFO: the pair swaps places.
+        Swap => "SWAP",
+        /// Ticket P0: the ticket is given to the source duck.
+        Assign => "ASSIGN",
+        /// Ticket P0: the ticket goes from the source to the target duck.
+        Pass => "PASS",
+        /// Ticket P0: the fuse ran out on the source duck.
+        Blow => "BLOW",
+        /// Crocodile: the source duck is now last and chased.
+        Chase => "CHASE",
+        /// Quacken: the source duck is flung forward.
+        Fling => "FLING",
+        /// Quacken: the source duck is slammed down.
+        Slam => "SLAM",
+        /// Rollback: the river starts to rewind.
+        Rewind => "REWIND",
     }
 }
 
@@ -334,6 +374,22 @@ pub struct RiverEventStartedMeta {
 pub struct RiverEventEndedMeta {
     pub kind: RiverEventKind,
     pub slot: u32,
+}
+
+/// `RIVER_EVENT_BEAT` (S3.18): something happened inside a river event. The
+/// ducks involved are the event's `sourcePlayerId` / `targetPlayerId`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(deny_unknown_fields)]
+#[cfg_attr(feature = "ts-export", derive(ts_rs::TS), ts(export))]
+pub struct RiverEventBeatMeta {
+    pub kind: RiverEventKind,
+    pub slot: u32,
+    pub beat: RiverBeat,
+    /// What it measures depends on the beat: seconds for the Ticket P0 and
+    /// rollback beats, a speed multiplier for the chase, fling and slam, the
+    /// source duck's progress gain for a swap, 0 for an abduction.
+    pub value: f64,
 }
 
 /// `DUCK_FINISHED` (`simulation.ts:604-608`).
@@ -997,6 +1053,7 @@ event_kinds! {
     RiverEventWarning(RiverEventWarningMeta) => "RIVER_EVENT_WARNING",
     RiverEventStarted(RiverEventStartedMeta) => "RIVER_EVENT_STARTED",
     RiverEventEnded(RiverEventEndedMeta) => "RIVER_EVENT_ENDED",
+    RiverEventBeat(RiverEventBeatMeta) => "RIVER_EVENT_BEAT",
 }
 
 impl EventKind {

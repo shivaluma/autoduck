@@ -2,7 +2,7 @@ import { useEffect, useId, useRef } from 'react'
 import { intentCopy } from '@/src/race/ai-intent-copy'
 import type PhaserType from 'phaser'
 import { itemActivationForEvent } from '@/src/engine/catalog'
-import type { DuckSnapshot, RaceEvent, RaceItemId, WildItemId } from '@/src/engine/protocol'
+import type { DuckSnapshot, RaceChaosConfig, RaceEvent, RaceItemId, WildItemId } from '@/src/engine/protocol'
 import { renderTrack } from '@/src/engine/track-geometry'
 import { planLiveView } from '@/src/race/replay-plan'
 import type { RaceWorld } from '@/src/race/types'
@@ -15,6 +15,7 @@ import { RACE_MUSIC } from './race-music'
 import { riverEventFeedLine } from './river-event-copy'
 import { createRiverEventFx, type RiverEventFx } from './river-event-fx'
 import { createCrowd, planCrowd, preloadCrowdAvatars } from './race-crowd'
+import { createDirectorView, type DirectorView } from './race-director-view'
 import { COSMETIC_BY_ID, STARTER_COSMETIC_IDS } from '@/lib/cosmetics/catalog'
 import { AVATAR_FRAME, COSMETIC_LAYER_ORDER, MOTION_SPRITE, type DuckAppearance } from '@/lib/cosmetics/types'
 import { ITEM_ICON_BY_ID } from '@/lib/race-fx/manifest'
@@ -44,16 +45,6 @@ export type PlayerLabel = {
   isGhost?: boolean
 }
 
-const EFFECT_ICONS: Record<string, string> = {
-  BUBBLE_SHIELD: '🫧',
-  FEATHER: '🪶',
-  SHOCK_ABSORBER: '🦺',
-  NITRO: '⚡',
-  DRAFT_FIN: '🦈',
-  PADDLE_BURST: '🛶',
-  SLOWED: '💫',
-}
-
 const WILD_ICONS: Record<WildItemId, string> = {
   MINI_NITRO: '⚡',
   TAILWIND: '🌊',
@@ -77,14 +68,6 @@ const HAZARD_FX = {
   ICE_PATCH: { key: 'hazard-ice', size: 96 },
   STICKY_GOO: { key: 'hazard-goo', size: 100 },
 } as const
-
-/** Rank badge colours: gold, silver, bronze, then a neutral pill. */
-const RANK_COLORS = [
-  { fill: 0xfacc15, text: '#100b20' },
-  { fill: 0xe2e8f0, text: '#100b20' },
-  { fill: 0xf59e0b, text: '#100b20' },
-  { fill: 0x312e81, text: '#ffffff' },
-] as const
 
 /** How much longer the trail is drawn in races than in the closet (horizontal stretch from the tail). */
 const TRAIL_STRETCH = 1.6
@@ -164,6 +147,7 @@ export function PhaserRaceCanvas({
   onReplayInspect,
   onLiveFinished,
   chaosType,
+  chaosConfig,
   debugPickups = false,
   theme,
 }: {
@@ -178,12 +162,18 @@ export function PhaserRaceCanvas({
   onReplayInspect?: (inspection: ReplayInspection) => void
   onLiveFinished?: () => void
   chaosType?: string
+  /**
+   * The week's Chaos card with its pairs, teams or Wanted duck, for sources that carry no config (a live
+   * race's snapshots). It drives the danger zone; without it only the cards that need no groups are shown.
+   */
+  chaosConfig?: RaceChaosConfig | null
   debugPickups?: boolean
   /** Forces a canvas theme; by default each race gets a random one seeded by its id. */
   theme?: RaceThemeId
 }) {
   const parentId = `duck-race-${useId().replace(/:/g, '')}`
   const serializedPlayers = JSON.stringify(players)
+  const serializedChaos = JSON.stringify(chaosConfig ?? null)
   const sourceKey = raceSourceKey(source)
   // The effect reads the latest source through a ref and rebuilds only when its key changes, so a live
   // race's polling (new sync tick, new manual inputs) never restarts the canvas.
@@ -229,7 +219,14 @@ export function PhaserRaceCanvas({
       const isReplay = raceSource.kind === 'recording' || raceSource.kind === 'sim'
       const clientDriven = raceSource.kind !== 'snapshot'
       const sourceChaos = raceSource.kind === 'sim' || raceSource.kind === 'live' ? raceSource.config.chaosConfig?.type : raceSource.kind === 'recording' ? raceSource.chaosType : undefined
+      const sourceConfig = raceSource.kind === 'sim' || raceSource.kind === 'live' ? raceSource.config : null
+      // The danger zone needs the card's groups or target: from the source's config when it has one, else
+      // from the caller; a bare type is enough for the cards without groups.
+      const dangerChaos: unknown = sourceConfig?.chaosConfig ?? (raceSource.kind === 'recording' ? raceSource.chaosConfig : null) ?? (JSON.parse(serializedChaos) as RaceChaosConfig | null) ?? sourceChaos ?? chaosType
+      const ghostIds = new Set((sourceConfig?.players ?? []).filter((player) => player.isGhost).map((player) => player.playerId))
       const scenePlayers = JSON.parse(serializedPlayers) as PlayerLabel[]
+      /** The timeline's tick rate, once its driver exists: every director of this canvas paces its estimates by it. */
+      let sourceTickRate: number | null = null
       const reducedMotion = typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
       const mobileViewport = typeof window !== 'undefined' && window.innerWidth < 640
       const raceTheme = theme ? RACE_THEMES[theme] : pickRaceTheme(raceId)
@@ -252,6 +249,7 @@ export function PhaserRaceCanvas({
           targetLock: PhaserType.GameObjects.Sprite
           rankBg: PhaserType.GameObjects.Arc
           rankLabel: PhaserType.GameObjects.Text
+          name: PhaserType.GameObjects.Text
           wildBadge: PhaserType.GameObjects.Container
           wildIcon: PhaserType.GameObjects.Image
           wake: PhaserType.GameObjects.Particles.ParticleEmitter | null
@@ -263,16 +261,16 @@ export function PhaserRaceCanvas({
           targetY: number
           loadoutIcons: Map<RaceItemId, PhaserType.GameObjects.Container>
         }>()
-        private leaderboard!: PhaserType.GameObjects.Text
+        private director: DirectorView | null = null
+        private crowdDucks = new Map<string, PhaserType.GameObjects.Container>()
         private eventFeed!: PhaserType.GameObjects.Text
         private recentEvents: string[] = []
         private pickupViews = new Map<string, PhaserType.GameObjects.Sprite>()
         private hazardViews = new Map<string, PhaserType.GameObjects.Sprite>()
         private rocketViews = new Map<number, { sprite: PhaserType.GameObjects.Sprite; smoke: PhaserType.GameObjects.Particles.ParticleEmitter | null }>()
         private bananaViews = new Map<number, PhaserType.GameObjects.Sprite>()
-        private focusPlayerId: string | null = null
-        private focusUntil = 0
         private pendingWorld: RaceWorld | null = null
+        private pendingTick = -1
         private lastAppliedSnapshotTick = -1
         private crowd: ReturnType<typeof createCrowd> | null = null
 
@@ -280,6 +278,26 @@ export function PhaserRaceCanvas({
           if (tick <= this.lastAppliedSnapshotTick) return
           this.lastAppliedSnapshotTick = tick
           this.pendingWorld = world
+          this.pendingTick = tick
+        }
+
+        /** A live race's chaos config, known only once its hello or start frame arrives. */
+        setChaosConfig(chaos: unknown) {
+          this.director?.setChaos(chaos)
+        }
+
+        /** Kept for the scene's next run too: a backward seek restarts the scene, which builds a new director. */
+        setTickRate(tickRate: number) {
+          sourceTickRate = tickRate
+          this.director?.setTickRate(tickRate)
+        }
+
+        /**
+         * Playback speed multiplier for the moment before a crossing that would settle the result, judged from
+         * the frame on screen (presentation only: the timeline still plays every tick, and nothing reads ahead).
+         */
+        timeScale() {
+          return this.director?.timeScale() ?? 1
         }
 
         constructor() { super('duck-race') }
@@ -287,14 +305,15 @@ export function PhaserRaceCanvas({
         /** Phaser calls init on every (re)start; field initialisers only run once, so reset per-run state here. */
         init() {
           this.duckViews.clear()
+          this.crowdDucks.clear()
+          this.director = null
           this.recentEvents = []
           this.pickupViews.clear()
           this.hazardViews.clear()
           this.rocketViews.clear()
           this.bananaViews.clear()
-          this.focusPlayerId = null
-          this.focusUntil = 0
           this.pendingWorld = null
+          this.pendingTick = -1
           this.lastAppliedSnapshotTick = -1
           this.crowd = null
           this.liveCountdownShown = false
@@ -357,7 +376,8 @@ export function PhaserRaceCanvas({
 
         create() {
           this.cameras.main.setBackgroundColor(themeBackground)
-          this.cameras.main.setBounds(-250, -850, track.length + 500, 1700)
+          // Some room past the finish: the director composes the shot left of the HUD, so the view reaches further right.
+          this.cameras.main.setBounds(-250, -850, track.length + 700, 1700)
           createParticleTextures(this)
           createRaceFxAnims(this)
           this.createBurstEmitters()
@@ -368,19 +388,30 @@ export function PhaserRaceCanvas({
           scenePlayers.forEach((player, index) => this.createDuck(player, index))
           this.crowd = createCrowd(this, { track, players: crowdPlayers, plan: crowdPlan, reducedMotion })
           const chaosLabel = chaosType ?? sourceChaos
-          this.add.text(18, 16, `${isReplay ? '↻ REPLAY' : '● LIVE'} · ${raceTheme.emoji} ${raceTheme.name.toUpperCase()}${chaosLabel ? ` · 🎴 ${chaosLabel.replaceAll('_', ' ')}` : ''}`, {
+          const title = this.add.text(18, 16, `${isReplay ? '↻ REPLAY' : '● LIVE'} · ${raceTheme.emoji} ${raceTheme.name.toUpperCase()}${chaosLabel ? ` · 🎴 ${chaosLabel.replaceAll('_', ' ')}` : ''}`, {
             color: isReplay ? '#ffcc00' : '#3dff8f', fontFamily: 'sans-serif', fontSize: '18px', fontStyle: 'bold',
             backgroundColor: '#100b20cc', padding: { x: 12, y: 8 },
           }).setScrollFactor(0).setDepth(1000)
-          this.leaderboard = this.add.text(this.scale.width - 22, 18, '', {
-            color: '#ffffff', fontFamily: 'monospace', fontSize: '16px', fontStyle: 'bold', lineSpacing: 6,
-            backgroundColor: '#100b20d9', padding: { x: 14, y: 12 }, stroke: '#100b20', strokeThickness: 2,
-          }).setOrigin(1, 0).setScrollFactor(0).setDepth(1000)
           this.eventFeed = this.add.text(18, this.scale.height - 18, '', {
             color: '#ffffff', fontFamily: 'sans-serif', fontSize: '17px', fontStyle: 'bold', lineSpacing: 7,
             backgroundColor: '#100b20d9', padding: { x: 14, y: 11 }, stroke: '#100b20', strokeThickness: 3,
           }).setOrigin(0, 1).setScrollFactor(0).setDepth(1000)
+          for (const [playerId, view] of this.duckViews) this.crowdDucks.set(playerId, view.root)
+          this.director = createDirectorView(this, {
+            players: scenePlayers.map((player) => ({ playerId: player.playerId, name: player.name, isGhost: player.isGhost === true || ghostIds.has(player.playerId) })),
+            chaos: dangerChaos,
+            reducedMotion,
+            mobile: mobileViewport,
+            duckView: (playerId) => this.duckViews.get(playerId) ?? null,
+            dimWhileVerdict: this.eventFeed,
+            finish: track.sample(1, 0),
+          })
+          if (sourceTickRate !== null) this.director.setTickRate(sourceTickRate)
+          // The camera's zoom would scale these with the picture: the director keeps them at screen size.
+          this.director.pin(title)
+          this.director.pin(this.eventFeed)
           const soundHint = this.add.text(this.scale.width / 2, 18, '🔈 TAP FOR SOUND', { color: '#ffffff', fontFamily: 'sans-serif', fontSize: '13px', fontStyle: 'bold', backgroundColor: '#100b20cc', padding: { x: 10, y: 7 } }).setOrigin(0.5, 0).setScrollFactor(0).setDepth(1000)
+          this.director.pin(soundHint)
           // Music is on by default: it starts right away when the browser allows it (the viewer already
           // clicked something on the site), otherwise on the first tap or key press anywhere on the page.
           // The hint then becomes the now-playing label; tapping it mutes or unmutes the music.
@@ -392,6 +423,7 @@ export function PhaserRaceCanvas({
             const musicLabel = () => `${audio.musicMuted ? '🔇 MUSIC OFF' : '♪'} ${music.title} — ${music.artist} · ${music.credit}`
             const nowPlaying = this.add.text(this.scale.width / 2, 18, musicLabel(), { color: '#ffffff', fontFamily: 'sans-serif', fontSize: '12px', fontStyle: 'bold', backgroundColor: '#100b20aa', padding: { x: 10, y: 6 } })
               .setOrigin(0.5, 0).setScrollFactor(0).setDepth(1000).setInteractive({ useHandCursor: true })
+            this.director?.pin(nowPlaying)
             nowPlaying.on('pointerdown', () => { audio.toggleMusic(); if (nowPlaying.active) nowPlaying.setText(musicLabel()) })
           }
           const startSound = () => { void audio.unlock().then((on) => { if (on) showNowPlaying() }) }
@@ -408,7 +440,13 @@ export function PhaserRaceCanvas({
           this.events.once('shutdown', stopListening)
           this.events.once('destroy', stopListening)
           startSound()
-          this.riverFx = createRiverEventFx(this, { reducedMotion, mobile: mobileViewport, duckView: (playerId) => this.duckView(playerId) })
+          this.riverFx = createRiverEventFx(this, {
+            reducedMotion,
+            mobile: mobileViewport,
+            duckView: (playerId) => this.duckView(playerId),
+            allDucks: () => this.duckViews.values(),
+            duckName: (playerId) => scenePlayers.find((player) => player.playerId === playerId)?.name,
+          })
           this.events.once('shutdown', () => this.riverFx?.destroy())
           if (!clientDriven) this.showCountdown()
           markSceneReady()
@@ -703,9 +741,9 @@ export function PhaserRaceCanvas({
             strokeThickness: 5,
           }).setOrigin(0.5, 0)
 
-          const rankBg = this.add.circle(0, 0, 13, RANK_COLORS[0]!.fill).setStrokeStyle(3, 0x100b20, 1)
+          const rankBg = this.add.circle(0, 0, 13, 0x312e81).setStrokeStyle(3, 0x100b20, 1)
           const rankLabel = this.add.text(0, 0, String(index + 1), {
-            color: '#100b20', fontFamily: '"Arial Black", Arial, sans-serif', fontSize: '14px',
+            color: '#ffffff', fontFamily: '"Arial Black", Arial, sans-serif', fontSize: '14px',
           }).setOrigin(0.5)
           const rank = this.add.container(-38, -30, [rankBg, rankLabel])
 
@@ -771,6 +809,7 @@ export function PhaserRaceCanvas({
             targetLock,
             rankBg,
             rankLabel,
+            name,
             wildBadge,
             wildIcon,
             wake,
@@ -888,7 +927,7 @@ export function PhaserRaceCanvas({
           } })
         }
 
-        applySnapshot(ducks: DuckSnapshot[], snap = false) {
+        applySnapshot(ducks: DuckSnapshot[], snap = false, tick?: number) {
           for (const duck of ducks) {
             const view = this.duckViews.get(duck.playerId)
             if (!view) continue
@@ -900,11 +939,6 @@ export function PhaserRaceCanvas({
               view.lastX = point.x
               view.lastY = point.y
             }
-            const medal = RANK_COLORS[Math.min(duck.rank, RANK_COLORS.length) - 1] ?? RANK_COLORS[RANK_COLORS.length - 1]!
-            view.rankBg.setFillStyle(medal.fill)
-            view.rankLabel.setText(String(duck.rank)).setColor(medal.text)
-            view.root.setDepth(100 + scenePlayers.length - duck.rank)
-
             const effects = new Set(duck.activeEffects)
             view.shieldBubble.setVisible(effects.has('BUBBLE_SHIELD') || effects.has('MINI_BUBBLE'))
             const flame = ['NITRO', 'MINI_NITRO', 'PREDATOR_RUSH'].some((effect) => effects.has(effect))
@@ -924,22 +958,20 @@ export function PhaserRaceCanvas({
             if (wildIcon && this.textures.exists(iconKey(wildIcon))) view.wildIcon.setTexture(iconKey(wildIcon)).setDisplaySize(24, 24)
             view.wildBadge.setVisible(Boolean(wildIcon))
           }
-          this.leaderboard.setText(ducks.slice(0, 12).map((duck) => {
-            const player = scenePlayers.find((candidate) => candidate.playerId === duck.playerId)
-            const effect = duck.activeEffects.map((entry) => EFFECT_ICONS[entry] ?? '').join('')
-            const wild = duck.wildItem ? ` 🎒${WILD_ICONS[duck.wildItem.itemId]}` : ''
-            return `${String(duck.rank).padStart(2)}  ${player?.name ?? duck.playerId} ${effect}${wild}`
-          }).join('\n'))
+          // Rank badges, draw order, danger markers and the HUD leaderboard (race-director-view.ts).
+          this.director?.applyDucks(ducks, snap, tick)
         }
 
         /** `snap` (after a seek): jump ducks and camera, and drop vanished pickups without their burst. */
-        applyWorld(world: RaceWorld, options: { snap?: boolean } = {}) {
-          const snap = options.snap === true
+        applyWorld(world: RaceWorld, options?: { snap?: boolean }, tick?: number) {
+          const snap = options?.snap === true
           if (snap) {
             this.pendingWorld = null
             this.snapCamera = true
+            // A seek lands anywhere: whatever river show was playing is no longer true.
+            this.riverFx?.reset()
           }
-          this.applySnapshot(world.ducks, snap)
+          this.applySnapshot(world.ducks, snap, tick)
           const duckById = new Map(world.ducks.map((duck) => [duck.playerId, duck]))
           const activeIds = new Set(world.pickups.filter((pickup) => pickup.state === 'ACTIVE').map((pickup) => pickup.id))
           for (const pickup of world.pickups) {
@@ -1023,9 +1055,9 @@ export function PhaserRaceCanvas({
           return playerId ? this.duckViews.get(playerId) ?? null : null
         }
 
-        private focusCamera(playerId: string, duration = 450) {
-          this.focusPlayerId = playerId
-          this.focusUntil = this.time.now + duration
+        /** Asks the director for a shot of a duck; it decides (minimum duration, cooldown, relevance). */
+        private focusCamera(playerId: string, duration = 450, priority = 1) {
+          this.director?.requestEventShot(playerId, duration, priority)
         }
 
         private trackPoint(progress?: unknown, lateralOffset?: unknown) {
@@ -1116,7 +1148,7 @@ export function PhaserRaceCanvas({
               this.shake(reducedMotion ? 60 : 220, type === 'ROCKET_HIT' ? 0.009 : 0.005)
               if (!reducedMotion && type === 'ROCKET_HIT') this.cameras.main.flash(120, 255, 190, 120)
             }
-            if (raceEvent.targetPlayerId) this.focusCamera(raceEvent.targetPlayerId, 620)
+            if (raceEvent.targetPlayerId) this.focusCamera(raceEvent.targetPlayerId, 620, 2)
             return
           }
 
@@ -1142,7 +1174,7 @@ export function PhaserRaceCanvas({
             say(target, 'SLIP!', 'gold')
             if (target) this.spin(target, 2)
             this.shake(140, 0.004)
-            if (raceEvent.targetPlayerId) this.focusCamera(raceEvent.targetPlayerId, 520)
+            if (raceEvent.targetPlayerId) this.focusCamera(raceEvent.targetPlayerId, 520, 2)
             return
           }
 
@@ -1180,7 +1212,7 @@ export function PhaserRaceCanvas({
             fx(victim, 'explosion', 120)
             if (victim) this.burst(victim.root.x, victim.root.y, 8)
             say(victim, 'BROKEN!', 'fire', 22)
-            if (raceEvent.sourcePlayerId) this.focusCamera(raceEvent.sourcePlayerId, 460)
+            if (raceEvent.sourcePlayerId) this.focusCamera(raceEvent.sourcePlayerId, 460, 2)
             return
           }
 
@@ -1338,9 +1370,10 @@ export function PhaserRaceCanvas({
             GUARD_SURGE: `🛡️ ${source} hóa giải đòn → Guard Surge!`,
             AI_INTENT: `${intentCopy(raceEvent.metadata.intent, source ?? '', target ?? '', '').icon} ${intentCopy(raceEvent.metadata.intent, source ?? '', target ?? '', String(raceEvent.metadata.itemId ?? '').replaceAll('_', ' ')).title}`,
           }
-          const message = messages[raceEvent.type] ?? riverEventFeedLine(raceEvent)
+          const message = messages[raceEvent.type] ?? riverEventFeedLine(raceEvent, { source, target })
           if (!silent) audio.raceEvent(raceEvent.type)
           if (!silent) this.riverFx?.handle(raceEvent)
+          this.director?.handleEvent(raceEvent)
           if (message) {
             this.recentEvents = [message, ...this.recentEvents].slice(0, 3)
             this.eventFeed.setText(this.recentEvents.join('\n'))
@@ -1376,15 +1409,19 @@ export function PhaserRaceCanvas({
 
         update(time: number, delta: number) {
           if (this.pendingWorld) {
-            this.applyWorld(this.pendingWorld)
+            this.applyWorld(this.pendingWorld, undefined, this.pendingTick)
             this.pendingWorld = null
           }
           const smoothing = 1 - Math.exp(-delta / 85)
-          const positions: Array<{ x: number; y: number }> = []
+          let count = 0
+          let sumX = 0
+          let sumY = 0
           for (const view of this.duckViews.values()) {
             view.root.x += (view.targetX - view.root.x) * smoothing
             view.root.y += (view.targetY - view.root.y) * smoothing
-            positions.push({ x: view.root.x, y: view.root.y })
+            count += 1
+            sumX += view.root.x
+            sumY += view.root.y
             if (!reducedMotion) {
               // Lean into turns and kick up more foam while boosting.
               const vx = view.root.x - view.lastX
@@ -1396,30 +1433,16 @@ export function PhaserRaceCanvas({
             view.lastX = view.root.x
             view.lastY = view.root.y
           }
-          if (positions.length === 0) return
-          const averageX = positions.reduce((sum, point) => sum + point.x, 0) / positions.length
-          const averageY = positions.reduce((sum, point) => sum + point.y, 0) / positions.length
-          if (this.crowd) {
-            const duckPositions = new Map([...this.duckViews].map(([playerId, view]) => [playerId, view.root] as const))
-            this.crowd.update(time, this.cameras.main, duckPositions, { x: averageX, y: averageY })
-          }
-          const spread = Math.max(...positions.map((point) => point.x)) - Math.min(...positions.map((point) => point.x))
-          const camera = this.cameras.main
-          const focus = this.time.now < this.focusUntil && this.focusPlayerId ? this.duckViews.get(this.focusPlayerId) : null
-          const targetX = focus?.root.x ?? averageX
-          const targetY = focus?.root.y ?? averageY
-          const targetZoom = reducedMotion ? 0.82 : focus ? 1.08 : Phaser.Math.Clamp(this.scale.width / Math.max(900, spread + 520), 0.62, 1.08)
-          if (this.snapCamera) {
-            this.snapCamera = false
-            camera.zoom = targetZoom
-            camera.scrollX = targetX - this.scale.width / (2 * camera.zoom)
-            camera.scrollY = targetY - this.scale.height / (2 * camera.zoom)
-            return
-          }
-          camera.zoom += (targetZoom - camera.zoom) * 0.035
-          camera.scrollX += (targetX - this.scale.width / (2 * camera.zoom) - camera.scrollX) * 0.045
-          camera.scrollY += (targetY - this.scale.height / (2 * camera.zoom) - camera.scrollY) * 0.045
+          if (count === 0) return
+          this.packCentre.x = sumX / count
+          this.packCentre.y = sumY / count
+          this.crowd?.update(time, this.cameras.main, this.crowdDucks, this.packCentre)
+          // The broadcast director frames the shot (race-director.ts): smooth moves only, never a cut mid-race.
+          this.director?.update(time, delta, this.snapCamera)
+          this.snapCamera = false
         }
+
+        private packCentre = { x: 0, y: 0 }
       }
 
       const scene = new DuckRaceScene()
@@ -1454,7 +1477,9 @@ export function PhaserRaceCanvas({
         const loop = (now: number) => {
           if (!active) return
           const paused = replayMode ? playbackRef.current.paused : false
-          const speed = replayMode ? playbackRef.current.speed : 1
+          // Slow motion at the deciding crossing: only for timelines the viewer owns (a recording, a local
+          // simulation). The driver still plays every tick and event, just later. A live race keeps its pace.
+          const speed = replayMode ? playbackRef.current.speed * scene.timeScale() : 1
           const frame = playback.frame(now - previous, speed, paused)
           previous = now
           if (frame) report(frame)
@@ -1465,6 +1490,7 @@ export function PhaserRaceCanvas({
 
         void sceneReady.then(() => {
           if (!active) return
+          scene.setTickRate(driver.tickRate)
           if (replayMode && driver.seekable) {
             seekRef.current = (tick: number) => {
               void playback.seek(tick).then((frame) => {
@@ -1527,7 +1553,7 @@ export function PhaserRaceCanvas({
       audio.close()
     }
     // sourceKey stands for the source (read via sourceRef).
-  }, [chaosType, debugPickups, parentId, raceId, serializedPlayers, sourceKey, theme])
+  }, [chaosType, debugPickups, parentId, raceId, serializedChaos, serializedPlayers, sourceKey, theme])
 
   return (
     <div className="overflow-hidden rounded-3xl border-4 border-[var(--color-ggd-outline)] bg-[#2f7a46] shadow-2xl">

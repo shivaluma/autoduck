@@ -369,11 +369,12 @@ export function Season3RulesGuide() {
 
         {/* River events */}
         <div>
-          <h3 className="font-display text-xl text-white">4 Sự kiện dòng sông</h3>
+          <h3 className="font-display text-xl text-white">{RIVER_EVENTS_LIST.length} Sự kiện dòng sông</h3>
           <p className="mt-1 text-xs text-white/60">
             Mỗi race có đúng 2 sự kiện khác nhau, rút ngẫu nhiên từ seed của race: một ở giữa chặng (khi vịt dẫn đầu đi được 36–54%) và một ở
-            chặng cuối (74–84%). Sự kiện luôn được báo trước 2.5s trên màn hình, áp dụng như nhau cho mọi vịt, không phụ thuộc đồ mang theo, và
-            không bao giờ làm vịt dừng hẳn hay lùi lại. Dẫn đầu sớm chưa chắc thắng, bét bảng chưa chắc thua!
+            chặng cuối (74–84%). Sự kiện luôn được báo trước 2.5s trên màn hình, kèm tên những vịt bị nhắm nếu có; luật như nhau cho mọi vịt,
+            không phụ thuộc vịt là của ai hay mang đồ gì, mọi lựa chọn ngẫu nhiên đều lấy từ seed. Chặng cuối chỉ có những sự kiện đổi tốc độ:
+            không ai bị bốc đi hay tua ngược khi sắp về đích. Dẫn đầu sớm chưa chắc thắng, bét bảng chưa chắc thua!
           </p>
           <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
             {RIVER_EVENTS_LIST.map((riverEvent) => (

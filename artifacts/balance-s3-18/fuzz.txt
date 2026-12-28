@@ -1,0 +1,1 @@
+fuzz: 2000 configs (root seed 0x46555a5a52414345, cases 0..2000): 1996 finished, 4 rejected by resolve(), 0 failures
